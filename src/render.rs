@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use printpdf::*;
 use ttf_parser::Face;
 
-use crate::config::{Config, GridStyle};
+use crate::config::{Config, GridStyle, OnMissing};
 use crate::font::{self, MM_TO_PT};
 use crate::layout::{self, Cell};
 
@@ -173,6 +173,47 @@ fn draw_grid(
     }
 }
 
+/// 缺字检测：统计实际要渲染的字符，找出字体未覆盖的字。
+fn check_missing(face: &Face, rows: &[Vec<Cell>], on_missing: OnMissing) -> Result<()> {
+    if on_missing == OnMissing::Ignore {
+        return Ok(());
+    }
+
+    let mut chars: Vec<char> = rows
+        .iter()
+        .flatten()
+        .filter_map(|c| match c {
+            Cell::Char { ch, .. } => Some(*ch),
+            Cell::Blank => None,
+        })
+        .collect();
+    chars.sort_unstable();
+    chars.dedup();
+
+    let missing: Vec<char> = chars
+        .into_iter()
+        .filter(|&ch| face.glyph_index(ch).map_or(true, |g| g.0 == 0))
+        .collect();
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let list: String = missing.iter().collect();
+    match on_missing {
+        OnMissing::Error => bail!(
+            "字体缺少 {} 个字符，无法生成：{}\n请更换字体或修改文本（或在 content.on_missing 设为 warn/ignore）",
+            missing.len(),
+            list
+        ),
+        _ => {
+            eprintln!("[缺字] 当前字体缺少 {} 个字符：{}", missing.len(), list);
+            eprintln!("       这些字可能显示为空白或方框，建议更换字体或修改文本。");
+            Ok(())
+        }
+    }
+}
+
 pub fn generate(cfg: &Config) -> Result<Summary> {
     cfg.validate()?;
     font::ensure_exists(&cfg.font.path)?;
@@ -223,6 +264,10 @@ pub fn generate(cfg: &Config) -> Result<Summary> {
     if grid_rows.iter().all(|r| r.is_empty()) {
         bail!("展开后没有可练习的字，请检查 content.text");
     }
+
+    // 缺字检测：对照字体覆盖，检查实际要渲染的字符
+    check_missing(&face, &grid_rows, cfg.content.on_missing)?;
+
     let total_cells: usize = grid_rows.iter().map(|r| r.len()).sum();
     let pages = layout::page_count(grid_rows.len(), rows_per_page);
     let per_page = cols * rows_per_page;

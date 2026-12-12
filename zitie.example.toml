@@ -35,3 +35,4 @@ mode = "fanhong"              # solid 全实心 | trace 全描红 | fanhong 首�
 trace_color = "B4B4B4"        # 描红颜色
 solid_color = "1A1A1A"        # 实心字颜色
 skip_punctuation = true       # 跳过空白与常见标点
+on_missing = "warn"           # 字体缺字处理：warn 告警 | error 报错停止 | ignore 忽略

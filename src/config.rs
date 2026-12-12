@@ -67,6 +67,24 @@ impl Default for Mode {
     }
 }
 
+/// 字体缺字时的处理方式。
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum OnMissing {
+    /// 仅告警，继续生成（默认）。
+    Warn,
+    /// 直接报错，不生成。
+    Error,
+    /// 忽略，不提示。
+    Ignore,
+}
+
+impl Default for OnMissing {
+    fn default() -> Self {
+        OnMissing::Warn
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct Output {
@@ -168,6 +186,8 @@ pub struct Content {
     pub solid_color: String,
     /// 是否跳过空白与常见标点。
     pub skip_punctuation: bool,
+    /// 字体缺字时的处理方式。
+    pub on_missing: OnMissing,
 }
 
 impl Default for Content {
@@ -181,6 +201,7 @@ impl Default for Content {
             trace_color: "B4B4B4".to_string(),
             solid_color: "1A1A1A".to_string(),
             skip_punctuation: true,
+            on_missing: OnMissing::Warn,
         }
     }
 }
