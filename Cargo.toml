@@ -1,0 +1,18 @@
+[package]
+name = "zitie"
+version = "0.1.0"
+edition = "2021"
+description = "生成中文练字字帖 PDF 的命令行工具"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+ttf-parser = "0.25"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

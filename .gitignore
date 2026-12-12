@@ -1,0 +1,4 @@
+/target
+*.pdf
+*.local.toml
+__pycache__/

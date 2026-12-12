@@ -1,0 +1,18 @@
+# <type>(<scope>): <简短描述，中文不超过 50 字>
+#
+# type 取值：
+#   feat     新功能
+#   fix      修复缺陷
+#   docs     文档
+#   style    格式（不影响逻辑）
+#   refactor 重构（非新增功能/非修缺陷）
+#   perf     性能优化
+#   test     测试
+#   build    构建/依赖
+#   ci       CI 配置
+#   chore    杂项
+#   revert   回滚
+#
+# 正文（可选）：说明「为什么」和「做了什么」，每行不超过 72 字符
+#
+# 关联 issue（可选）：Closes #123

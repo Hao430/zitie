@@ -1,0 +1,120 @@
+use anyhow::{Context, Result};
+use std::path::Path;
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
+
+/// 1 毫米等于多少 PDF 点（pt）。
+pub const MM_TO_PT: f32 = 2.834_646;
+
+/// 读取字体文件字节。
+pub fn load_font_bytes(path: &str) -> Result<Vec<u8>> {
+    std::fs::read(path).with_context(|| format!("读取字体失败: {path}"))
+}
+
+/// 解析 ttf/otf/ttc 字体。
+pub fn parse_face(bytes: &[u8], index: u32) -> Result<Face<'_>> {
+    Face::parse(bytes, index).with_context(|| format!("解析字体失败（face index {index}）"))
+}
+
+/// 字形在字体坐标系下的包围盒（单位：字体单位）。
+pub struct BBox {
+    pub x_min: f32,
+    pub y_min: f32,
+    pub x_max: f32,
+    pub y_max: f32,
+}
+
+struct BBoxBuilder {
+    x_min: f32,
+    y_min: f32,
+    x_max: f32,
+    y_max: f32,
+    started: bool,
+}
+
+impl BBoxBuilder {
+    fn new() -> Self {
+        BBoxBuilder {
+            x_min: f32::MAX,
+            y_min: f32::MAX,
+            x_max: f32::MIN,
+            y_max: f32::MIN,
+            started: false,
+        }
+    }
+
+    fn add(&mut self, x: f32, y: f32) {
+        self.started = true;
+        self.x_min = self.x_min.min(x);
+        self.y_min = self.y_min.min(y);
+        self.x_max = self.x_max.max(x);
+        self.y_max = self.y_max.max(y);
+    }
+}
+
+impl OutlineBuilder for BBoxBuilder {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.add(x1, y1);
+        self.add(x, y);
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.add(x1, y1);
+        self.add(x2, y2);
+        self.add(x, y);
+    }
+    fn close(&mut self) {}
+}
+
+/// 计算字形包围盒；无轮廓时返回 None。
+pub fn glyph_bbox(face: &Face, gid: GlyphId) -> Option<BBox> {
+    let mut b = BBoxBuilder::new();
+    face.outline_glyph(gid, &mut b)?;
+    if !b.started {
+        return None;
+    }
+    Some(BBox {
+        x_min: b.x_min,
+        y_min: b.y_min,
+        x_max: b.x_max,
+        y_max: b.y_max,
+    })
+}
+
+/// 一段文字在给定字号（pt）下的总宽度，单位毫米。
+pub fn text_width_mm(face: &Face, text: &str, size_pt: f32) -> f32 {
+    let upem = face.units_per_em() as f32;
+    let size_mm = size_pt / MM_TO_PT;
+    let scale = size_mm / upem;
+    let mut width = 0.0;
+    for ch in text.chars() {
+        if let Some(gid) = face.glyph_index(ch) {
+            width += face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
+        }
+    }
+    width
+}
+
+/// 把 "RRGGBB" 解析为 (r,g,b) 0.0~1.0。
+pub fn parse_hex_color(hex: &str) -> Result<(f32, f32, f32)> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        anyhow::bail!("颜色格式应为 6 位十六进制，如 C8C8C8，实际: {hex}");
+    }
+    let r = u8::from_str_radix(&h[0..2], 16)?;
+    let g = u8::from_str_radix(&h[2..4], 16)?;
+    let b = u8::from_str_radix(&h[4..6], 16)?;
+    Ok((r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0))
+}
+
+/// 校验字体文件是否存在。
+pub fn ensure_exists(path: &str) -> Result<()> {
+    if !Path::new(path).exists() {
+        anyhow::bail!("字体文件不存在: {path}");
+    }
+    Ok(())
+}

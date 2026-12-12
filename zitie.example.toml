@@ -1,0 +1,37 @@
+# 字帖生成配置示例
+# 用法: zitie 字帖配置.toml  [-o 输出.pdf]
+
+[output]
+file = "字帖.pdf"
+title = "静夜思 · 李白"        # 留空则不要标题
+
+[page]
+paper = "a4"                  # a4 | a5 | b5 | letter
+margin_mm = 14.0              # 页边距（毫米）
+
+[grid]
+style = "mizi"                # mizi 米字格 | tian 田字格 | fangge 方格 | xianben 线本(横线)
+cell_mm = 15.0                # 格子边长 / 线本行高（毫米）
+line_color = "C8C8C8"         # 格线颜色 RRGGBB
+line_width = 0.5              # 格线宽度 pt
+guide_dashed = true           # 中线/对角线用虚线（线本样式忽略此项）
+
+[font]
+path = "fonts/你的字体.ttf"    # .ttf / .otf / .ttc，推荐霞鹜文楷(LXGW WenKai)
+index = 0                     # .ttc 字体集里的第几款
+char_scale = 0.8              # 字占格比例 0.1~1.0
+
+[content]
+text = """
+床前明月光
+疑是地上霜
+举头望明月
+低头思故乡
+"""
+repeat = 3                    # 每个字连续写几格（线本样式忽略）
+blanks = 2                    # 每字后留几个空白格临写（线本样式忽略）
+blank_lines = 1               # 线本样式：每行范字后空几行用于仿写
+mode = "fanhong"              # solid 全实心 | trace 全描红 | fanhong 首格实心其余描红（线本下 trace=描红，其余=实心）
+trace_color = "B4B4B4"        # 描红颜色
+solid_color = "1A1A1A"        # 实心字颜色
+skip_punctuation = true       # 跳过空白与常见标点
