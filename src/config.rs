@@ -1,20 +1,15 @@
 use anyhow::{bail, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// 纸张规格（毫米）。
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Paper {
+    #[default]
     A4,
     A5,
     B5,
     Letter,
-}
-
-impl Default for Paper {
-    fn default() -> Self {
-        Paper::A4
-    }
 }
 
 impl Paper {
@@ -30,12 +25,13 @@ impl Paper {
 }
 
 /// 格子样式。
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum GridStyle {
     /// 田字格：边框 + 横竖中线。
     Tian,
     /// 米字格：田字格 + 两条对角线。
+    #[default]
     Mizi,
     /// 方格：仅边框。
     Fangge,
@@ -43,14 +39,8 @@ pub enum GridStyle {
     Xianben,
 }
 
-impl Default for GridStyle {
-    fn default() -> Self {
-        GridStyle::Mizi
-    }
-}
-
 /// 练习模式。
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// 全部实心黑字（范字）。
@@ -58,20 +48,16 @@ pub enum Mode {
     /// 全部浅色描红。
     Trace,
     /// 范红：每字第一格实心，其余描红。
+    #[default]
     Fanhong,
 }
 
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::Fanhong
-    }
-}
-
 /// 字体缺字时的处理方式。
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum OnMissing {
     /// 仅告警，继续生成（默认）。
+    #[default]
     Warn,
     /// 直接报错，不生成。
     Error,
@@ -79,13 +65,7 @@ pub enum OnMissing {
     Ignore,
 }
 
-impl Default for OnMissing {
-    fn default() -> Self {
-        OnMissing::Warn
-    }
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Output {
     /// 输出 PDF 路径。
@@ -103,7 +83,7 @@ impl Default for Output {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Page {
     pub paper: Paper,
@@ -120,7 +100,7 @@ impl Default for Page {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Grid {
     pub style: GridStyle,
@@ -146,7 +126,7 @@ impl Default for Grid {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontCfg {
     /// 字体文件路径（.ttf/.otf/.ttc）。
@@ -167,7 +147,7 @@ impl Default for FontCfg {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Content {
     /// 要练习的文本，可含换行。
@@ -206,7 +186,7 @@ impl Default for Content {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
     pub output: Output,

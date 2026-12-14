@@ -99,8 +99,8 @@ pub fn text_width_mm(face: &Face, text: &str, size_pt: f32) -> f32 {
     width
 }
 
-/// 把 "RRGGBB" 解析为 (r,g,b) 0.0~1.0。
-pub fn parse_hex_color(hex: &str) -> Result<(f32, f32, f32)> {
+/// 把 "RRGGBB" 解析为 8 位分量（GUI 颜色选择器用）。
+pub fn hex_to_rgb8(hex: &str) -> Result<(u8, u8, u8)> {
     let h = hex.trim().trim_start_matches('#');
     if h.len() != 6 {
         anyhow::bail!("颜色格式应为 6 位十六进制，如 C8C8C8，实际: {hex}");
@@ -108,6 +108,17 @@ pub fn parse_hex_color(hex: &str) -> Result<(f32, f32, f32)> {
     let r = u8::from_str_radix(&h[0..2], 16)?;
     let g = u8::from_str_radix(&h[2..4], 16)?;
     let b = u8::from_str_radix(&h[4..6], 16)?;
+    Ok((r, g, b))
+}
+
+/// 把 8 位分量写回 "RRGGBB"（大写，与示例配置一致）。
+pub fn rgb8_to_hex(rgb: (u8, u8, u8)) -> String {
+    format!("{:02X}{:02X}{:02X}", rgb.0, rgb.1, rgb.2)
+}
+
+/// 把 "RRGGBB" 解析为 (r,g,b) 0.0~1.0。
+pub fn parse_hex_color(hex: &str) -> Result<(f32, f32, f32)> {
+    let (r, g, b) = hex_to_rgb8(hex)?;
     Ok((r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0))
 }
 
@@ -117,4 +128,36 @@ pub fn ensure_exists(path: &str) -> Result<()> {
         anyhow::bail!("字体文件不存在: {path}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_roundtrip_is_stable_and_uppercase() {
+        let rgb = hex_to_rgb8("b4b4b4").unwrap();
+        assert_eq!(rgb, (0xB4, 0xB4, 0xB4));
+        assert_eq!(rgb8_to_hex(rgb), "B4B4B4");
+    }
+
+    #[test]
+    fn hex_accepts_hash_prefix_and_whitespace() {
+        assert_eq!(hex_to_rgb8("  #C8C8C8 ").unwrap(), (200, 200, 200));
+    }
+
+    #[test]
+    fn hex_rejects_wrong_length_and_bad_digits() {
+        let err = hex_to_rgb8("C8C8").unwrap_err().to_string();
+        assert!(err.contains("6 位十六进制"), "实际错误: {err}");
+        assert!(hex_to_rgb8("ZZZZZZ").is_err());
+    }
+
+    #[test]
+    fn parse_hex_color_scales_to_unit_range() {
+        let (r, g, b) = parse_hex_color("FFFFFF").unwrap();
+        assert_eq!((r, g, b), (1.0, 1.0, 1.0));
+        let (r, _, _) = parse_hex_color("000000").unwrap();
+        assert_eq!(r, 0.0);
+    }
 }

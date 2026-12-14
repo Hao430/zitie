@@ -9,8 +9,27 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "0.8"
 ttf-parser = "0.25"
+
+# GUI（可选）：默认启用，`--no-default-features` 时只编译 CLI
+eframe = { version = "0.38", optional = true, default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "x11",
+    "wayland",
+] }
+egui = { version = "0.38", optional = true }
+fontdb = { version = "0.24", optional = true }
+rfd = { version = "0.15", optional = true, default-features = false, features = [
+    "xdg-portal",
+    "async-std",
+] }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:fontdb"]
 
 [profile.release]
 opt-level = 3

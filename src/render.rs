@@ -4,15 +4,71 @@ use ttf_parser::Face;
 
 use crate::config::{Config, GridStyle, OnMissing};
 use crate::font::{self, MM_TO_PT};
+use crate::geometry;
 use crate::layout::{self, Cell};
+use crate::style;
 
 /// 生成结果概要。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub cells: usize,
     pub pages: usize,
     pub per_page: usize,
     pub cols: usize,
     pub rows: usize,
+    /// 字体未覆盖的字符（去重、升序）。
+    pub missing: Vec<char>,
+}
+
+/// 页面几何：PDF 与实时预览的唯一来源。
+///
+/// 所有长度单位为毫米。预览不得自行推导行列数，否则会与 PDF 漂移。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    pub page_w_mm: f32,
+    pub page_h_mm: f32,
+    pub margin_mm: f32,
+    pub cell_mm: f32,
+    pub content_w_mm: f32,
+    pub title_h_mm: f32,
+    pub grid_top_mm: f32,
+    pub avail_h_mm: f32,
+    pub cols: usize,
+    pub rows_per_page: usize,
+}
+
+/// 由配置推导页面几何（纯函数，不依赖字体与文本内容）。
+pub fn metrics(cfg: &Config) -> Result<Metrics> {
+    let (page_w_mm, page_h_mm) = cfg.page.paper.size_mm();
+    let margin_mm = cfg.page.margin_mm;
+    let cell_mm = cfg.grid.cell_mm;
+    let content_w_mm = page_w_mm - 2.0 * margin_mm;
+    let title_h_mm = if cfg.output.title.trim().is_empty() {
+        0.0
+    } else {
+        style::TITLE_HEIGHT_MM
+    };
+    let grid_top_mm = page_h_mm - margin_mm - title_h_mm;
+    let avail_h_mm = grid_top_mm - margin_mm;
+
+    let cols = (content_w_mm / cell_mm).floor() as usize;
+    let rows_per_page = (avail_h_mm / cell_mm).floor() as usize;
+    if cols == 0 || rows_per_page == 0 {
+        bail!("页面放不下格子，请减小 grid.cell_mm 或页边距");
+    }
+
+    Ok(Metrics {
+        page_w_mm,
+        page_h_mm,
+        margin_mm,
+        cell_mm,
+        content_w_mm,
+        title_h_mm,
+        grid_top_mm,
+        avail_h_mm,
+        cols,
+        rows_per_page,
+    })
 }
 
 fn mm(v: f32) -> Pt {
@@ -98,6 +154,24 @@ fn draw_centered_text(
     ops.push(Op::EndTextSection);
 }
 
+/// 把共享图元翻译成 printpdf 的绘制指令。
+fn emit_primitive(ops: &mut Vec<Op>, p: &geometry::Primitive) {
+    match *p {
+        geometry::Primitive::Line {
+            x1_mm,
+            y1_mm,
+            x2_mm,
+            y2_mm,
+        } => ops.push(stroke_line(x1_mm, y1_mm, x2_mm, y2_mm)),
+        geometry::Primitive::Rect {
+            x_mm,
+            y_mm,
+            w_mm,
+            h_mm,
+        } => ops.push(stroke_rect(x_mm, y_mm, w_mm, h_mm)),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_grid(
     ops: &mut Vec<Op>,
@@ -117,55 +191,26 @@ fn draw_grid(
         pt: Pt(cfg.grid.line_width),
     });
 
-    // 线本：只画横线（每行上下边界），不画竖线
-    if cfg.grid.style == GridStyle::Xianben {
-        ops.push(Op::SetLineDashPattern {
-            dash: LineDashPattern::solid(),
-        });
-        let right = x0 + cols as f32 * cell;
-        for row in 0..=rows {
-            let y = grid_top - row as f32 * cell;
-            ops.push(stroke_line(x0, y, right, y));
-        }
-        return;
-    }
+    let g = geometry::grid_geometry(cfg, cols, rows, x0, grid_top, cell);
 
     // 边框：实线
     ops.push(Op::SetLineDashPattern {
         dash: LineDashPattern::solid(),
     });
-    for row in 0..rows {
-        for col in 0..cols {
-            let x = x0 + col as f32 * cell;
-            let top = grid_top - row as f32 * cell;
-            ops.push(stroke_rect(x, top - cell, cell, cell));
-        }
+    for p in &g.borders {
+        emit_primitive(ops, p);
     }
 
     // 辅助线：中线 + 对角线
-    if cfg.grid.style != GridStyle::Fangge {
-        if cfg.grid.guide_dashed {
+    if !g.guides.is_empty() {
+        if g.guides_dashed {
+            let (phase, pattern) = style::GUIDE_DASH;
             ops.push(Op::SetLineDashPattern {
-                dash: LineDashPattern::new(0.0, &[2.0, 2.0]),
+                dash: LineDashPattern::new(phase, &pattern),
             });
         }
-        for row in 0..rows {
-            for col in 0..cols {
-                let x = x0 + col as f32 * cell;
-                let top = grid_top - row as f32 * cell;
-                let y = top - cell;
-                let x2 = x + cell;
-                let y2 = y + cell;
-                let mx = x + cell / 2.0;
-                let my = y + cell / 2.0;
-                // 横竖中线
-                ops.push(stroke_line(mx, y, mx, y2));
-                ops.push(stroke_line(x, my, x2, my));
-                if cfg.grid.style == GridStyle::Mizi {
-                    ops.push(stroke_line(x, y, x2, y2));
-                    ops.push(stroke_line(x, y2, x2, y));
-                }
-            }
+        for p in &g.guides {
+            emit_primitive(ops, p);
         }
         ops.push(Op::SetLineDashPattern {
             dash: LineDashPattern::solid(),
@@ -173,12 +218,8 @@ fn draw_grid(
     }
 }
 
-/// 缺字检测：统计实际要渲染的字符，找出字体未覆盖的字。
-fn check_missing(face: &Face, rows: &[Vec<Cell>], on_missing: OnMissing) -> Result<()> {
-    if on_missing == OnMissing::Ignore {
-        return Ok(());
-    }
-
+/// 缺字检测：只报告事实（字体未覆盖的字符），不做任何策略决策。
+pub fn detect_missing(face: &Face, rows: &[Vec<Cell>]) -> Vec<char> {
     let mut chars: Vec<char> = rows
         .iter()
         .flatten()
@@ -189,32 +230,62 @@ fn check_missing(face: &Face, rows: &[Vec<Cell>], on_missing: OnMissing) -> Resu
         .collect();
     chars.sort_unstable();
     chars.dedup();
-
-    let missing: Vec<char> = chars
+    chars
         .into_iter()
-        .filter(|&ch| face.glyph_index(ch).map_or(true, |g| g.0 == 0))
-        .collect();
-
-    if missing.is_empty() {
-        return Ok(());
-    }
-
-    let list: String = missing.iter().collect();
-    match on_missing {
-        OnMissing::Error => bail!(
-            "字体缺少 {} 个字符，无法生成：{}\n请更换字体或修改文本（或在 content.on_missing 设为 warn/ignore）",
-            missing.len(),
-            list
-        ),
-        _ => {
-            eprintln!("[缺字] 当前字体缺少 {} 个字符：{}", missing.len(), list);
-            eprintln!("       这些字可能显示为空白或方框，建议更换字体或修改文本。");
-            Ok(())
-        }
-    }
+        .filter(|&ch| face.glyph_index(ch).is_none_or(|g| g.0 == 0))
+        .collect()
 }
 
-pub fn generate(cfg: &Config) -> Result<Summary> {
+/// 面向用户的缺字提示文本（CLI 的 stderr 与 GUI 的状态栏共用）。
+pub fn missing_notice(missing: &[char]) -> String {
+    let list: String = missing.iter().collect();
+    format!(
+        "[缺字] 当前字体缺少 {} 个字符：{}\n       这些字可能显示为空白或方框，建议更换字体或修改文本。",
+        missing.len(),
+        list
+    )
+}
+
+/// 缺字策略层：只有 `error` 会中断生成，其余情况由外壳决定如何提示。
+fn enforce_missing(missing: &[char], on_missing: OnMissing) -> Result<()> {
+    if missing.is_empty() || on_missing != OnMissing::Error {
+        return Ok(());
+    }
+    let list: String = missing.iter().collect();
+    bail!(
+        "字体缺少 {} 个字符，无法生成：{}\n请更换字体或修改文本（或在 content.on_missing 设为 warn/ignore）",
+        missing.len(),
+        list
+    )
+}
+
+/// 把文本展开成"每页行数据"（尚未分页）：PDF、预览与几何诊断共用。
+pub fn build_rows(cfg: &Config, cols: usize) -> Result<Vec<Vec<Cell>>> {
+    let rows = if cfg.grid.style == GridStyle::Xianben {
+        // 线本：一行范字 + 空行仿写
+        layout::build_line_rows(&cfg.content, cols)
+    } else {
+        let groups = layout::build_groups(&cfg.content);
+        if groups.is_empty() {
+            bail!("展开后没有可练习的字，请检查 content.text");
+        }
+        layout::pack_rows(&groups, cols)
+    };
+    if rows.iter().all(|r| r.is_empty()) {
+        bail!("展开后没有可练习的字，请检查 content.text");
+    }
+    Ok(rows)
+}
+
+/// 一次生成的完整产物：字节、统计、以及 printpdf 的告警。
+pub struct PdfOutput {
+    pub bytes: Vec<u8>,
+    pub summary: Summary,
+    pub warnings: Vec<PdfWarnMsg>,
+}
+
+/// 纯生成：不落盘、不打印，供 CLI 与 GUI 共用。
+pub fn build_pdf(cfg: &Config) -> Result<PdfOutput> {
     cfg.validate()?;
     font::ensure_exists(&cfg.font.path)?;
 
@@ -232,41 +303,20 @@ pub fn generate(cfg: &Config) -> Result<Summary> {
     let mut doc = PdfDocument::new(doc_title);
     let font_id = doc.add_font(&parsed);
 
-    let (page_w, page_h) = cfg.page.paper.size_mm();
-    let margin = cfg.page.margin_mm;
-    let cell = cfg.grid.cell_mm;
-    let content_w = page_w - 2.0 * margin;
-    let title_h = if cfg.output.title.trim().is_empty() {
-        0.0
-    } else {
-        12.0
-    };
-    let grid_top = page_h - margin - title_h;
-    let avail_h = grid_top - margin;
+    let m = metrics(cfg)?;
+    let (page_w, page_h) = (m.page_w_mm, m.page_h_mm);
+    let margin = m.margin_mm;
+    let cell = m.cell_mm;
+    let content_w = m.content_w_mm;
+    let grid_top = m.grid_top_mm;
+    let cols = m.cols;
+    let rows_per_page = m.rows_per_page;
 
-    let cols = (content_w / cell).floor() as usize;
-    let rows_per_page = (avail_h / cell).floor() as usize;
-    if cols == 0 || rows_per_page == 0 {
-        bail!("页面放不下格子，请减小 grid.cell_mm 或页边距");
-    }
+    let grid_rows = build_rows(cfg, cols)?;
 
-    let is_line = cfg.grid.style == GridStyle::Xianben;
-    let grid_rows = if is_line {
-        // 线本：一行范字 + 空行仿写
-        layout::build_line_rows(&cfg.content, cols)
-    } else {
-        let groups = layout::build_groups(&cfg.content);
-        if groups.is_empty() {
-            bail!("展开后没有可练习的字，请检查 content.text");
-        }
-        layout::pack_rows(&groups, cols)
-    };
-    if grid_rows.iter().all(|r| r.is_empty()) {
-        bail!("展开后没有可练习的字，请检查 content.text");
-    }
-
-    // 缺字检测：对照字体覆盖，检查实际要渲染的字符
-    check_missing(&face, &grid_rows, cfg.content.on_missing)?;
+    // 缺字检测：先报告事实，再按策略决定是否中断
+    let missing = detect_missing(&face, &grid_rows);
+    enforce_missing(&missing, cfg.content.on_missing)?;
 
     let total_cells: usize = grid_rows.iter().map(|r| r.len()).sum();
     let pages = layout::page_count(grid_rows.len(), rows_per_page);
@@ -328,10 +378,10 @@ pub fn generate(cfg: &Config) -> Result<Summary> {
                 &face,
                 &font_id,
                 &cfg.output.title,
-                16.0,
+                style::TITLE_FONT_SIZE_PT,
                 margin,
                 content_w,
-                page_h - margin - 8.0,
+                page_h - margin - style::TITLE_BASELINE_OFFSET_MM,
                 solid_rgb,
             );
         }
@@ -344,29 +394,119 @@ pub fn generate(cfg: &Config) -> Result<Summary> {
                 &face,
                 &font_id,
                 &label,
-                9.0,
+                style::PAGE_NO_FONT_SIZE_PT,
                 margin,
                 content_w,
-                margin * 0.5,
-                (0.5, 0.5, 0.5),
+                margin * style::PAGE_NO_BASELINE_RATIO,
+                style::PAGE_NO_COLOR,
             );
         }
 
         doc.pages.push(PdfPage::new(Mm(page_w), Mm(page_h), ops));
     }
 
-    let out = doc.save(&PdfSaveOptions::default(), &mut warnings);
-    std::fs::write(&cfg.output.file, &out)
+    let bytes = doc.save(&PdfSaveOptions::default(), &mut warnings);
+
+    Ok(PdfOutput {
+        bytes,
+        summary: Summary {
+            cells: total_cells,
+            pages,
+            per_page,
+            cols,
+            rows: rows_per_page,
+            missing,
+        },
+        warnings,
+    })
+}
+
+/// CLI 入口：纯生成 + 落盘 + 输出提示（GUI 不走这里）。
+pub fn generate(cfg: &Config) -> Result<Summary> {
+    let out = build_pdf(cfg)?;
+
+    // 缺字提示在落盘之前输出，与重构前的 stderr 顺序保持一致
+    if cfg.content.on_missing == OnMissing::Warn && !out.summary.missing.is_empty() {
+        eprintln!("{}", missing_notice(&out.summary.missing));
+    }
+
+    std::fs::write(&cfg.output.file, &out.bytes)
         .with_context(|| format!("写出 PDF 失败: {}", cfg.output.file))?;
-    for w in &warnings {
+    for w in &out.warnings {
         eprintln!("[警告] {w:?}");
     }
 
-    Ok(Summary {
-        cells: total_cells,
-        pages,
-        per_page,
-        cols,
-        rows: rows_per_page,
-    })
+    Ok(out.summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Paper, GridStyle};
+
+    #[test]
+    fn default_geometry_matches_a4_15mm() {
+        let cfg = Config::default();
+        let m = metrics(&cfg).unwrap();
+        assert_eq!((m.page_w_mm, m.page_h_mm), (210.0, 297.0));
+        assert_eq!(m.content_w_mm, 182.0);
+        assert_eq!(m.cols, 12);
+        assert_eq!(m.rows_per_page, 17);
+        assert_eq!(m.title_h_mm, 0.0);
+        assert_eq!(m.avail_h_mm, 269.0);
+    }
+
+    #[test]
+    fn title_reserves_height_without_changing_rows() {
+        let mut cfg = Config::default();
+        cfg.output.title = "静夜思".to_string();
+        let m = metrics(&cfg).unwrap();
+        assert_eq!(m.title_h_mm, style::TITLE_HEIGHT_MM);
+        assert_eq!(m.grid_top_mm, 297.0 - 14.0 - style::TITLE_HEIGHT_MM);
+        assert_eq!(m.avail_h_mm, m.grid_top_mm - 14.0);
+        assert_eq!(m.rows_per_page, 17);
+    }
+
+    #[test]
+    fn smaller_cell_yields_more_cells() {
+        let mut cfg = Config::default();
+        cfg.grid.cell_mm = 5.0;
+        let m = metrics(&cfg).unwrap();
+        assert_eq!(m.cols, 36);
+        assert_eq!(m.rows_per_page, 53);
+    }
+
+    #[test]
+    fn geometry_is_independent_of_text_and_style() {
+        let base = Config::default();
+        let mut other = base.clone();
+        other.content.text = "床前明月光".to_string();
+        other.grid.style = GridStyle::Xianben;
+        other.page.paper = Paper::A4;
+        assert_eq!(metrics(&base).unwrap(), metrics(&other).unwrap());
+    }
+
+    #[test]
+    fn bails_when_page_cannot_fit_any_cell() {
+        let mut cfg = Config::default();
+        cfg.page.paper = Paper::A5;
+        cfg.page.margin_mm = 100.0;
+        let err = metrics(&cfg).unwrap_err().to_string();
+        assert!(err.contains("页面放不下格子"), "实际错误: {err}");
+    }
+
+    #[test]
+    fn missing_notice_reports_count_and_chars() {
+        let notice = missing_notice(&['A', '𠀋']);
+        assert!(notice.starts_with("[缺字] 当前字体缺少 2 个字符：A𠀋"));
+        assert!(notice.contains("可能显示为空白或方框"));
+    }
+
+    #[test]
+    fn enforce_missing_only_errors_for_error_policy() {
+        assert!(enforce_missing(&['A'], OnMissing::Error).is_err());
+        assert!(enforce_missing(&['A'], OnMissing::Warn).is_ok());
+        assert!(enforce_missing(&['A'], OnMissing::Ignore).is_ok());
+        assert!(enforce_missing(&[], OnMissing::Error).is_ok());
+    }
 }
