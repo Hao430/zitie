@@ -181,7 +181,12 @@ mod tests {
         // 第 2 行第 3 列（从 0 计）的矩形
         let idx = 4 + 2;
         match g.borders[idx] {
-            Primitive::Rect { x_mm, y_mm, w_mm, h_mm } => {
+            Primitive::Rect {
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+            } => {
                 assert_eq!(x_mm, 14.0 + 2.0 * 15.0);
                 assert_eq!(y_mm, 283.0 - 1.0 * 15.0 - 15.0);
                 assert_eq!(w_mm, 15.0);

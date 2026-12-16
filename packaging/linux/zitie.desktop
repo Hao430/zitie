@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=字帖工坊
+Name[en]=Zitie
+Comment=生成中文练字字帖 PDF
+Comment[en]=Generate Chinese copybook PDF
+Exec=zitie
+Icon=zitie
+Terminal=false
+Categories=Graphics;Office;
+StartupWMClass=zitie

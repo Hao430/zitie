@@ -278,6 +278,7 @@ pub fn build_rows(cfg: &Config, cols: usize) -> Result<Vec<Vec<Cell>>> {
 }
 
 /// 一次生成的完整产物：字节、统计、以及 printpdf 的告警。
+#[derive(Debug)]
 pub struct PdfOutput {
     pub bytes: Vec<u8>,
     pub summary: Summary,
@@ -334,7 +335,16 @@ pub fn build_pdf(cfg: &Config) -> Result<PdfOutput> {
     for p in 0..pages {
         let mut ops: Vec<Op> = Vec::new();
 
-        draw_grid(&mut ops, cfg, line_rgb, cols, rows_per_page, margin, grid_top, cell);
+        draw_grid(
+            &mut ops,
+            cfg,
+            line_rgb,
+            cols,
+            rows_per_page,
+            margin,
+            grid_top,
+            cell,
+        );
 
         // 汉字
         ops.push(Op::StartTextSection);
@@ -442,7 +452,7 @@ pub fn generate(cfg: &Config) -> Result<Summary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Paper, GridStyle};
+    use crate::config::{GridStyle, Paper};
 
     #[test]
     fn default_geometry_matches_a4_15mm() {
@@ -508,5 +518,242 @@ mod tests {
         assert!(enforce_missing(&['A'], OnMissing::Warn).is_ok());
         assert!(enforce_missing(&['A'], OnMissing::Ignore).is_ok());
         assert!(enforce_missing(&[], OnMissing::Error).is_ok());
+    }
+
+    /// 选择一款系统字体与它确实覆盖的一段测试文本。
+    fn font_and_text() -> Option<(String, String)> {
+        if let Some(p) = crate::test_support::system_cjk_font_with("静夜思床前明月光疑是地上霜")
+        {
+            return Some((
+                p.to_string_lossy().to_string(),
+                "静夜思床前明月光疑是地上霜".to_string(),
+            ));
+        }
+        if let Some(p) = crate::test_support::system_font() {
+            return Some((
+                p.to_string_lossy().to_string(),
+                "ABCDEFGHIJKLMNOPQRST".to_string(),
+            ));
+        }
+        eprintln!("跳过：系统未找到可用字体");
+        None
+    }
+
+    fn cfg_with_font(path: &str, text: &str) -> Config {
+        let mut cfg = Config::default();
+        cfg.font.path = path.to_string();
+        cfg.content.text = text.to_string();
+        cfg
+    }
+
+    fn missing_char_for(path: &str) -> Option<char> {
+        let bytes = std::fs::read(path).ok()?;
+        let face = font::parse_face(&bytes, 0).ok()?;
+        (0xE000u32..0xF8FF)
+            .filter_map(char::from_u32)
+            .find(|&ch| face.glyph_index(ch).is_none_or(|g| g.0 == 0))
+    }
+
+    #[test]
+    fn glyph_origin_handles_bbox_fallback_and_missing() {
+        let Some(path) = crate::test_support::system_font() else {
+            eprintln!("跳过：系统未找到可用字体");
+            return;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let face = font::parse_face(&bytes, 0).unwrap();
+
+        // 1) 有包围盒的字形：按包围盒中心对齐到格子中心。
+        let ch_with_bb = "A床永静"
+            .chars()
+            .find(|&ch| {
+                face.glyph_index(ch)
+                    .and_then(|gid| font::glyph_bbox(&face, gid))
+                    .is_some()
+            })
+            .expect("字体应包含带轮廓的字形");
+        let gid = face.glyph_index(ch_with_bb).unwrap();
+        let bb = font::glyph_bbox(&face, gid).unwrap();
+        let scale = 10.0 / face.units_per_em() as f32;
+        let (ox, oy) = glyph_origin(&face, ch_with_bb, 50.0, 60.0, 10.0);
+        let mid_x = (bb.x_min + bb.x_max) * 0.5 * scale;
+        let mid_y = (bb.y_min + bb.y_max) * 0.5 * scale;
+        assert!((ox - (50.0 - mid_x)).abs() < 1e-4);
+        assert!((oy - (60.0 - mid_y)).abs() < 1e-4);
+
+        // 2) 无轮廓字形（如空格）走度量兜底。
+        if let Some(space_gid) = face
+            .glyph_index(' ')
+            .filter(|g| font::glyph_bbox(&face, *g).is_none())
+        {
+            let upem = face.units_per_em() as f32;
+            let adv = face.glyph_hor_advance(space_gid).unwrap_or(upem as u16) as f32;
+            let expect_x = 50.0 - adv * 0.5 * scale;
+            let expect_y = 60.0 - (face.ascender() as f32 + face.descender() as f32) * 0.5 * scale;
+            let (sx, sy) = glyph_origin(&face, ' ', 50.0, 60.0, 10.0);
+            assert!((sx - expect_x).abs() < 1e-3, "{sx} vs {expect_x}");
+            assert!((sy - expect_y).abs() < 1e-3);
+        }
+
+        // 3) 字体未覆盖的字形：原点退回格子中心。
+        if let Some(ch) = missing_char_for(path.to_str().unwrap()) {
+            assert_eq!(glyph_origin(&face, ch, 50.0, 60.0, 10.0), (50.0, 60.0));
+        }
+    }
+
+    #[test]
+    fn build_rows_reports_empty_content_for_grid_and_line_styles() {
+        let mut cfg = Config::default();
+        let err = build_rows(&cfg, 10).unwrap_err().to_string();
+        assert!(err.contains("没有可练习的字"), "{err}");
+
+        cfg.grid.style = GridStyle::Xianben;
+        let err = build_rows(&cfg, 10).unwrap_err().to_string();
+        assert!(err.contains("没有可练习的字"), "{err}");
+
+        cfg.content.text = "床前明月".to_string();
+        let rows = build_rows(&cfg, 10).unwrap();
+        assert_eq!(rows.len(), 2, "线本默认每行后插 1 个空行");
+
+        cfg.grid.style = GridStyle::Mizi;
+        let rows = build_rows(&cfg, 12).unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r.len() <= 12));
+    }
+
+    #[test]
+    fn build_pdf_rejects_bad_inputs() {
+        // 配置校验失败
+        let cfg = Config::default();
+        assert!(build_pdf(&cfg).is_err());
+
+        let Some((font, text)) = font_and_text() else {
+            return;
+        };
+        let mut cfg = cfg_with_font(&font, &text);
+
+        // 字体文件不存在
+        cfg.font.path = crate::test_support::temp_path("no-font", "ttf")
+            .to_string_lossy()
+            .to_string();
+        let err = build_pdf(&cfg).unwrap_err().to_string();
+        assert!(err.contains("字体文件不存在"), "{err}");
+
+        // 字体内容非法
+        let bad_font = crate::test_support::temp_path("bad-font", "ttf");
+        std::fs::write(&bad_font, b"this is not a font").unwrap();
+        cfg.font.path = bad_font.to_string_lossy().to_string();
+        let err = build_pdf(&cfg).unwrap_err().to_string();
+        assert!(
+            err.contains("解析字体失败") || err.contains("字体解析失败"),
+            "{err}"
+        );
+        let _ = std::fs::remove_file(&bad_font);
+
+        // 颜色格式非法
+        cfg.font.path = font;
+        cfg.grid.line_color = "ZZZZZZ".to_string();
+        let err = build_pdf(&cfg).unwrap_err().to_string();
+        assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn build_pdf_produces_multipage_pdf_with_title_and_page_numbers() {
+        let Some((font, text)) = font_and_text() else {
+            return;
+        };
+        let mut cfg = cfg_with_font(&font, &text);
+        cfg.output.title = "静夜思".to_string();
+        cfg.grid.cell_mm = 30.0;
+        cfg.content.repeat = 3;
+        cfg.content.blanks = 2;
+        cfg.content.mode = crate::config::Mode::Fanhong;
+
+        let out = build_pdf(&cfg).unwrap();
+        assert!(out.bytes.starts_with(b"%PDF-"));
+        assert!(out.summary.pages >= 2, "pages={}", out.summary.pages);
+        assert_eq!(out.summary.cols, metrics(&cfg).unwrap().cols);
+        assert_eq!(out.summary.rows, metrics(&cfg).unwrap().rows_per_page);
+        assert_eq!(out.summary.per_page, out.summary.cols * out.summary.rows);
+        assert!(out.summary.cells > 0);
+        assert!(out.summary.missing.is_empty());
+    }
+
+    #[test]
+    fn build_pdf_covers_all_grid_styles_and_modes() {
+        let Some((font, text)) = font_and_text() else {
+            return;
+        };
+        for style in [
+            GridStyle::Tian,
+            GridStyle::Mizi,
+            GridStyle::Fangge,
+            GridStyle::Xianben,
+        ] {
+            for mode in [
+                crate::config::Mode::Solid,
+                crate::config::Mode::Trace,
+                crate::config::Mode::Fanhong,
+            ] {
+                let mut cfg = cfg_with_font(&font, &text.chars().take(4).collect::<String>());
+                cfg.grid.style = style;
+                cfg.content.mode = mode;
+                cfg.grid.guide_dashed = style != GridStyle::Mizi;
+                let out = build_pdf(&cfg).unwrap();
+                assert!(out.bytes.starts_with(b"%PDF-"));
+            }
+        }
+    }
+
+    #[test]
+    fn build_pdf_applies_on_missing_policies() {
+        let Some((font, text)) = font_and_text() else {
+            return;
+        };
+        let Some(missing_ch) = missing_char_for(&font) else {
+            eprintln!("跳过：测试字体覆盖了全部私有区字符");
+            return;
+        };
+        let mut cfg = cfg_with_font(&font, &format!("{text}{missing_ch}"));
+
+        cfg.content.on_missing = OnMissing::Warn;
+        let out = build_pdf(&cfg).unwrap();
+        assert_eq!(out.summary.missing, vec![missing_ch]);
+
+        cfg.content.on_missing = OnMissing::Ignore;
+        let out = build_pdf(&cfg).unwrap();
+        assert_eq!(out.summary.missing, vec![missing_ch]);
+
+        cfg.content.on_missing = OnMissing::Error;
+        let err = build_pdf(&cfg).unwrap_err().to_string();
+        assert!(err.contains("字体缺少 1 个字符"), "{err}");
+    }
+
+    #[test]
+    fn generate_writes_pdf_and_reports_write_failure() {
+        let Some((font, text)) = font_and_text() else {
+            return;
+        };
+        let Some(missing_ch) = missing_char_for(&font) else {
+            eprintln!("跳过：测试字体覆盖了全部私有区字符");
+            return;
+        };
+        let output = crate::test_support::temp_path("render-out", "pdf");
+        let mut cfg = cfg_with_font(&font, &format!("{text}{missing_ch}"));
+        cfg.output.file = output.to_string_lossy().to_string();
+        cfg.content.on_missing = OnMissing::Warn;
+
+        let summary = generate(&cfg).unwrap();
+        assert!(output.exists());
+        assert_eq!(summary.missing, vec![missing_ch]);
+        let _ = std::fs::remove_file(&output);
+
+        // 输出路径是目录时写出失败
+        let dir = crate::test_support::temp_path("render-dir", "d");
+        std::fs::create_dir(&dir).unwrap();
+        cfg.output.file = dir.to_string_lossy().to_string();
+        let err = generate(&cfg).unwrap_err().to_string();
+        assert!(err.contains("写出 PDF 失败"), "{err}");
+        let _ = std::fs::remove_dir(&dir);
     }
 }

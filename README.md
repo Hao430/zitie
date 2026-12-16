@@ -19,6 +19,34 @@ cargo build --release --no-default-features   # 只编命令行，不依赖任�
   - Ubuntu/Debian 可安装：`libxkbcommon-x11-0`、`libgl1`、`xdg-desktop-portal`
 - **Windows / macOS**：使用系统自带图形栈，无额外依赖。
 
+### Linux 桌面安装
+
+先构建 release，再用户级安装（默认安装到 `~/.local`，不会修改系统目录）：
+
+```bash
+cargo build --release
+scripts/install-linux.sh
+```
+
+也可以用 `PREFIX=/custom/prefix` 指定安装前缀，或用 `ZITIE_BIN=path/to/zitie` 指定二进制。脚本会安装：
+
+- `bin/zitie`
+- `share/applications/zitie.desktop`（应用菜单入口「字帖工坊」）
+- `share/icons/hicolor/{16,32,48,64,128,256}x.../apps/zitie.png`
+
+若 `~/.local/bin` 不在 `PATH` 中，桌面入口可能找不到 `zitie`，请把它加入 `PATH`。
+
+### 应用图标
+
+- 矢量母版：`assets/icons/zitie.svg`（线本与笔主题）
+- 多尺寸 PNG 与 128×128 RGBA 窗口图标由脚本生成：
+
+```bash
+scripts/gen-icons.sh   # 需要带 librsvg 解码器的 ffmpeg
+```
+
+窗口图标通过 `include_bytes!` 嵌入，不依赖运行时图片解码库。
+
 ## 命令行用法
 
 ```bash
@@ -45,8 +73,20 @@ zitie
 ## 测试
 
 ```bash
-cargo test
-cargo clippy --all-targets
+scripts/check.sh      # fmt --check + clippy -D warnings + 两种特性组合的测试
+scripts/coverage.sh   # 覆盖率门槛：全项目（含 GUI）行覆盖率 >= 90%
 ```
 
-测试覆盖排版纯函数、页面几何、网格图元与 `--dump-geometry` 的一致性断言。
+单独运行：
+
+```bash
+cargo test                    # 默认启用 GUI
+cargo test --no-default-features
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+说明：
+
+- 测试不捆绑字体夹具，会从系统字体目录查找字体（或读取 `ZITIE_TEST_FONT` 指定的字体文件）；找不到字体时相关 PDF/字体用例会跳过，覆盖率也会下降。
+- `scripts/coverage.sh` 需要预先安装 `llvm-tools-preview` 组件与 `cargo-llvm-cov`；报告输出到 `target/coverage/lcov.info`，同时也可用 `cargo llvm-cov --html` 查看明细。
+- 测试覆盖配置校验、排版/几何/颜色纯函数、PDF 生成与缺字策略、CLI 端到端、GUI 状态与无头 egui 渲染、图标资源一致性。

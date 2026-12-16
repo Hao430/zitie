@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect x="24" y="24" width="464" height="464" rx="96" fill="#FFFDF7" stroke="#E4DCCB" stroke-width="10"/>
+  <!-- 线本横线 -->
+  <g stroke="#CFC8B8" stroke-width="16" stroke-linecap="round">
+    <line x1="86" y1="164" x2="426" y2="164"/>
+    <line x1="86" y1="252" x2="426" y2="252"/>
+    <line x1="86" y1="340" x2="426" y2="340"/>
+    <line x1="86" y1="428" x2="426" y2="428"/>
+  </g>
+  <!-- 墨迹（一横，略带顿挫） -->
+  <path d="M 92 260 C 156 236 222 272 286 248" fill="none" stroke="#1A1A1A" stroke-width="30" stroke-linecap="round"/>
+  <!-- 毛笔：笔锋 -->
+  <path d="M 366 286 C 342 268 316 260 292 250 C 304 282 310 310 326 330 Z" fill="#1A1A1A"/>
+  <!-- 笔锋浅色高光 -->
+  <path d="M 350 288 C 334 274 318 266 304 258 C 310 272 314 284 320 294 Z" fill="#3A3A3A"/>
+  <!-- 笔箍 -->
+  <line x1="344" y1="312" x2="372" y2="340" stroke="#D9B36C" stroke-width="46" stroke-linecap="round"/>
+  <!-- 笔杆 -->
+  <line x1="374" y1="344" x2="434" y2="408" stroke="#B5793A" stroke-width="34" stroke-linecap="round"/>
+  <line x1="386" y1="360" x2="426" y2="402" stroke="#D29A58" stroke-width="10" stroke-linecap="round"/>
+  <!-- 笔尾 -->
+  <circle cx="436" cy="412" r="19" fill="#7A4E28"/>
+</svg>

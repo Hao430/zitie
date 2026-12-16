@@ -18,10 +18,50 @@ pub struct Group {
 fn is_punctuation(ch: char) -> bool {
     matches!(
         ch,
-        '，' | '。' | '、' | '；' | '：' | '？' | '！' | '“' | '”' | '‘' | '’'
-            | '（' | '）' | '《' | '》' | '〈' | '〉' | '【' | '】' | '…' | '—' | '·'
-            | '～' | ',' | '.' | ';' | ':' | '?' | '!' | '"' | '\'' | '(' | ')' | '['
-            | ']' | '{' | '}' | '<' | '>' | '/' | '\\' | '|' | '-' | '_' | '~'
+        '，' | '。'
+            | '、'
+            | '；'
+            | '：'
+            | '？'
+            | '！'
+            | '“'
+            | '”'
+            | '‘'
+            | '’'
+            | '（'
+            | '）'
+            | '《'
+            | '》'
+            | '〈'
+            | '〉'
+            | '【'
+            | '】'
+            | '…'
+            | '—'
+            | '·'
+            | '～'
+            | ','
+            | '.'
+            | ';'
+            | ':'
+            | '?'
+            | '!'
+            | '"'
+            | '\''
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '<'
+            | '>'
+            | '/'
+            | '\\'
+            | '|'
+            | '-'
+            | '_'
+            | '~'
     )
 }
 
@@ -124,10 +164,7 @@ pub fn build_line_rows(content: &Content, cols: usize) -> Vec<Vec<Cell>> {
             continue;
         }
         for chunk in chars.chunks(cols) {
-            let row: Vec<Cell> = chunk
-                .iter()
-                .map(|&ch| Cell::Char { ch, trace })
-                .collect();
+            let row: Vec<Cell> = chunk.iter().map(|&ch| Cell::Char { ch, trace }).collect();
             rows.push(row);
             for _ in 0..content.blank_lines {
                 rows.push(Vec::new());
@@ -216,7 +253,10 @@ mod tests {
     fn pack_rows_splits_group_wider_than_row() {
         let groups = build_groups(&content("床", 10, 0));
         let rows = pack_rows(&groups, 4);
-        assert_eq!(rows.iter().map(|r| r.len()).collect::<Vec<_>>(), vec![4, 4, 2]);
+        assert_eq!(
+            rows.iter().map(|r| r.len()).collect::<Vec<_>>(),
+            vec![4, 4, 2]
+        );
     }
 
     #[test]
@@ -251,7 +291,11 @@ mod tests {
         assert_eq!(page_count(1, 10), 1);
         assert_eq!(page_count(10, 10), 1);
         assert_eq!(page_count(11, 10), 2);
-        assert_eq!(page_count(5, 0), 5, "rows_per_page 为 0 时按 1 行处理，不应除零");
+        assert_eq!(
+            page_count(5, 0),
+            5,
+            "rows_per_page 为 0 时按 1 行处理，不应除零"
+        );
     }
 
     #[test]
@@ -283,5 +327,94 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].is_empty());
     }
-}
 
+    #[test]
+    fn punctuation_can_be_kept_when_skip_disabled() {
+        let mut c = content("床，前", 1, 0);
+        c.skip_punctuation = false;
+        let groups = build_groups(&c);
+        assert_eq!(groups.len(), 3);
+
+        c.skip_punctuation = true;
+        let groups = build_groups(&c);
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn all_punctuation_or_whitespace_yields_no_groups() {
+        let c = content("，。！  \n\t", 2, 1);
+        assert!(build_groups(&c).is_empty());
+    }
+
+    #[test]
+    fn solid_and_trace_modes_ignore_position() {
+        let mut c = content("床", 2, 0);
+        c.mode = Mode::Solid;
+        let solid = build_groups(&c);
+        assert!(solid[0]
+            .cells
+            .iter()
+            .all(|cell| matches!(cell, Cell::Char { trace: false, .. })));
+
+        c.mode = Mode::Trace;
+        let trace = build_groups(&c);
+        assert!(trace[0]
+            .cells
+            .iter()
+            .all(|cell| matches!(cell, Cell::Char { trace: true, .. })));
+    }
+
+    #[test]
+    fn pack_rows_handles_group_wider_than_row_with_non_empty_prefix() {
+        // 单字组先占 3 格，再放一个 6 格的超宽组：先把当前行推出，再按 cols=4 拆开
+        let narrow = Group {
+            cells: vec![
+                Cell::Char {
+                    ch: '床',
+                    trace: false
+                };
+                3
+            ],
+        };
+        let wide = Group {
+            cells: vec![
+                Cell::Char {
+                    ch: '永',
+                    trace: false
+                };
+                6
+            ],
+        };
+        let rows = pack_rows(&[narrow, wide], 4);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].len(), 3);
+        assert_eq!(rows[1].len(), 4);
+        assert_eq!(rows[2].len(), 2);
+    }
+
+    #[test]
+    fn build_line_rows_supports_trace_mode_and_zero_blank_lines() {
+        let mut c = content("床，前\n明", 1, 0);
+        c.mode = Mode::Trace;
+        c.blank_lines = 0;
+        c.skip_punctuation = true;
+        let rows = build_line_rows(&c, 10);
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .flatten()
+            .all(|cell| matches!(cell, Cell::Char { trace: true, .. })));
+
+        // cols=0 时按 1 列处理，不应 panic
+        let rows = build_line_rows(&c, 0);
+        assert!(rows.len() >= 3);
+    }
+
+    #[test]
+    fn pack_rows_handles_zero_cols_as_one_column() {
+        let groups = build_groups(&content("床前", 1, 0));
+        let rows = pack_rows(&groups, 0);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.len() == 1));
+    }
+}

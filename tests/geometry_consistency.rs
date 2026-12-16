@@ -16,7 +16,12 @@ fn sample_cfg() -> Config {
 
 #[test]
 fn grid_primitive_counts_follow_cell_grid() {
-    for style in [GridStyle::Tian, GridStyle::Mizi, GridStyle::Fangge, GridStyle::Xianben] {
+    for style in [
+        GridStyle::Tian,
+        GridStyle::Mizi,
+        GridStyle::Fangge,
+        GridStyle::Xianben,
+    ] {
         let mut cfg = sample_cfg();
         cfg.grid.style = style;
         let m = render::metrics(&cfg).unwrap();
@@ -31,7 +36,11 @@ fn grid_primitive_counts_follow_cell_grid() {
 
         if style == GridStyle::Xianben {
             assert!(g.is_line_style);
-            assert_eq!(g.borders.len(), m.rows_per_page + 1, "线本应只有 rows+1 条横线");
+            assert_eq!(
+                g.borders.len(),
+                m.rows_per_page + 1,
+                "线本应只有 rows+1 条横线"
+            );
             assert!(g.guides.is_empty());
         } else {
             assert!(!g.is_line_style);
@@ -90,7 +99,11 @@ fn dump_geometry_matches_library() {
         .output()
         .expect("无法执行 zitie");
     let _ = std::fs::remove_file(&path);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let m = render::metrics(&cfg).unwrap();
@@ -101,7 +114,10 @@ fn dump_geometry_matches_library() {
         json["metrics"]["rows_per_page"].as_u64().unwrap() as usize,
         m.rows_per_page
     );
-    assert_eq!(json["layout"]["row_count"].as_u64().unwrap() as usize, rows.len());
+    assert_eq!(
+        json["layout"]["row_count"].as_u64().unwrap() as usize,
+        rows.len()
+    );
     assert_eq!(
         json["layout"]["pages"].as_u64().unwrap() as usize,
         layout::page_count(rows.len(), m.rows_per_page)
@@ -110,5 +126,7 @@ fn dump_geometry_matches_library() {
         json["grid"]["borders"].as_u64().unwrap() as usize,
         m.cols * m.rows_per_page
     );
-    let _ = json["config"]["content"]["text"].as_str().expect("配置应被完整导出");
+    let _ = json["config"]["content"]["text"]
+        .as_str()
+        .expect("配置应被完整导出");
 }

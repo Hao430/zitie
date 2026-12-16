@@ -213,3 +213,143 @@ impl Config {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> Config {
+        let mut cfg = Config::default();
+        cfg.font.path = "/tmp/font.ttf".to_string();
+        cfg.content.text = "床前明月光".to_string();
+        cfg
+    }
+
+    #[test]
+    fn paper_sizes_are_portrait_mm() {
+        assert_eq!(Paper::A4.size_mm(), (210.0, 297.0));
+        assert_eq!(Paper::A5.size_mm(), (148.0, 210.0));
+        assert_eq!(Paper::B5.size_mm(), (176.0, 250.0));
+        assert_eq!(Paper::Letter.size_mm(), (215.9, 279.4));
+    }
+
+    #[test]
+    fn defaults_are_expected() {
+        let cfg = Config::default();
+        assert_eq!(cfg.output.file, "字帖.pdf");
+        assert_eq!(cfg.page.paper, Paper::A4);
+        assert_eq!(cfg.grid.style, GridStyle::Mizi);
+        assert_eq!(cfg.content.mode, Mode::Fanhong);
+        assert_eq!(cfg.content.on_missing, OnMissing::Warn);
+        assert_eq!(cfg.font.index, 0);
+        assert!(cfg.content.skip_punctuation);
+    }
+
+    #[test]
+    fn validate_accepts_complete_config_and_boundaries() {
+        let mut cfg = valid();
+        cfg.font.char_scale = 0.1;
+        cfg.grid.cell_mm = 5.0;
+        assert!(cfg.validate().is_ok());
+        cfg.font.char_scale = 1.0;
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_missing_font() {
+        let mut cfg = valid();
+        cfg.font.path = "   ".to_string();
+        let err = cfg.validate().unwrap_err().to_string();
+        assert!(err.contains("font.path"), "{err}");
+    }
+
+    #[test]
+    fn validate_rejects_missing_text() {
+        let mut cfg = valid();
+        cfg.content.text = " \n ".to_string();
+        let err = cfg.validate().unwrap_err().to_string();
+        assert!(err.contains("content.text"), "{err}");
+    }
+
+    #[test]
+    fn validate_rejects_char_scale_out_of_range() {
+        let mut cfg = valid();
+        cfg.font.char_scale = 0.09;
+        assert!(cfg.validate().is_err());
+        cfg.font.char_scale = 1.01;
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_tiny_cells() {
+        let mut cfg = valid();
+        cfg.grid.cell_mm = 4.99;
+        let err = cfg.validate().unwrap_err().to_string();
+        assert!(err.contains("grid.cell_mm"), "{err}");
+    }
+
+    #[test]
+    fn toml_missing_fields_fall_back_to_defaults() {
+        let text = r#"
+[font]
+path = "a.ttf"
+
+[content]
+text = "床"
+"#;
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert_eq!(cfg.font.path, "a.ttf");
+        assert_eq!(cfg.content.text, "床");
+        assert_eq!(cfg.content.repeat, 3);
+        assert_eq!(cfg.grid.style, GridStyle::Mizi);
+        assert_eq!(cfg.output.file, "字帖.pdf");
+        assert_eq!(cfg.page.paper, Paper::A4);
+    }
+
+    #[test]
+    fn full_config_roundtrips_through_toml() {
+        let mut cfg = valid();
+        cfg.output.file = "/tmp/out.pdf".to_string();
+        cfg.output.title = "静夜思".to_string();
+        cfg.page.paper = Paper::Letter;
+        cfg.page.margin_mm = 12.5;
+        cfg.grid.style = GridStyle::Xianben;
+        cfg.grid.cell_mm = 18.0;
+        cfg.grid.line_color = "AABBCC".to_string();
+        cfg.grid.line_width = 0.8;
+        cfg.grid.guide_dashed = false;
+        cfg.font.index = 2;
+        cfg.font.char_scale = 0.65;
+        cfg.content.repeat = 2;
+        cfg.content.blanks = 1;
+        cfg.content.blank_lines = 3;
+        cfg.content.mode = Mode::Trace;
+        cfg.content.trace_color = "112233".to_string();
+        cfg.content.solid_color = "445566".to_string();
+        cfg.content.skip_punctuation = false;
+        cfg.content.on_missing = OnMissing::Error;
+
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn enums_serialize_lowercase() {
+        let cfg = Config::default();
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.contains("paper = \"a4\""), "{text}");
+        assert!(text.contains("style = \"mizi\""), "{text}");
+        assert!(text.contains("mode = \"fanhong\""), "{text}");
+        assert!(text.contains("on_missing = \"warn\""), "{text}");
+
+        let mut cfg = Config::default();
+        cfg.grid.style = GridStyle::Tian;
+        cfg.content.mode = Mode::Solid;
+        cfg.content.on_missing = OnMissing::Ignore;
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.contains("style = \"tian\""));
+        assert!(text.contains("mode = \"solid\""));
+        assert!(text.contains("on_missing = \"ignore\""));
+    }
+}

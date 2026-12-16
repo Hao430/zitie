@@ -38,7 +38,11 @@ pub fn show(ui: &mut Ui, cfg: &mut Config, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(is_ttc, |ui| {
                 ui.label("face 序号");
-                ui.add(egui::DragValue::new(&mut cfg.font.index).speed(0.05).range(0..=64));
+                ui.add(
+                    egui::DragValue::new(&mut cfg.font.index)
+                        .speed(0.05)
+                        .range(0..=64),
+                );
             });
             if !is_ttc {
                 hint(ui, "仅 .ttc 需要");
@@ -167,32 +171,42 @@ pub fn show(ui: &mut Ui, cfg: &mut Config, actions: &mut Vec<Action>) {
     });
 
     section(ui, "高级", false, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("格线宽");
-            ui.add(
-                egui::DragValue::new(&mut cfg.grid.line_width)
-                    .speed(0.05)
-                    .range(0.1..=3.0)
-                    .suffix(" pt"),
-            );
-        });
-        ui.checkbox(&mut cfg.grid.guide_dashed, "辅助线使用虚线");
-        ui.checkbox(&mut cfg.content.skip_punctuation, "跳过空白与常见标点");
-        if ui.button("选择界面字体…").clicked() {
-            actions.push(Action::PickUiFont);
-        }
-        hint(ui, "界面出现方框时，用它指定一款中文字体");
+        advanced_section(ui, cfg, actions);
     });
 
     ui.add_space(12.0);
     if ui.button("恢复默认参数").clicked() {
-        let text = std::mem::take(&mut cfg.content.text);
-        let path = std::mem::take(&mut cfg.font.path);
-        *cfg = Config::default();
-        cfg.content.text = text;
-        cfg.font.path = path;
+        restore_defaults(cfg);
     }
     hint(ui, "「恢复默认」会保留文字与字体路径");
+}
+
+/// 高级分组：单独抽出便于无头渲染测试。
+fn advanced_section(ui: &mut Ui, cfg: &mut Config, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.label("格线宽");
+        ui.add(
+            egui::DragValue::new(&mut cfg.grid.line_width)
+                .speed(0.05)
+                .range(0.1..=3.0)
+                .suffix(" pt"),
+        );
+    });
+    ui.checkbox(&mut cfg.grid.guide_dashed, "辅助线使用虚线");
+    ui.checkbox(&mut cfg.content.skip_punctuation, "跳过空白与常见标点");
+    if ui.button("选择界面字体…").clicked() {
+        actions.push(Action::PickUiFont);
+    }
+    hint(ui, "界面出现方框时，用它指定一款中文字体");
+}
+
+/// 恢复默认参数，但保留用户已填写的文字与字体路径。
+fn restore_defaults(cfg: &mut Config) {
+    let text = std::mem::take(&mut cfg.content.text);
+    let path = std::mem::take(&mut cfg.font.path);
+    *cfg = Config::default();
+    cfg.content.text = text;
+    cfg.font.path = path;
 }
 
 fn section(ui: &mut Ui, title: &str, default_open: bool, add: impl FnOnce(&mut Ui)) {
@@ -262,5 +276,110 @@ fn missing_label(v: OnMissing) -> &'static str {
         OnMissing::Warn => "告警",
         OnMissing::Error => "报错",
         OnMissing::Ignore => "忽略",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn run_ui(ctx: &egui::Context, mut f: impl FnMut(&mut egui::Ui)) {
+        let mut out = ctx.run_ui(input(), |ui| f(ui));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn labels_cover_all_enum_variants() {
+        assert_eq!(paper_label(Paper::A4), "A4");
+        assert_eq!(paper_label(Paper::A5), "A5");
+        assert_eq!(paper_label(Paper::B5), "B5");
+        assert_eq!(paper_label(Paper::Letter), "Letter");
+
+        assert_eq!(style_label(GridStyle::Tian), "田字格");
+        assert_eq!(style_label(GridStyle::Mizi), "米字格");
+        assert_eq!(style_label(GridStyle::Fangge), "方格");
+        assert_eq!(style_label(GridStyle::Xianben), "线本");
+
+        assert_eq!(mode_label(Mode::Solid), "实心");
+        assert_eq!(mode_label(Mode::Trace), "描红");
+        assert_eq!(mode_label(Mode::Fanhong), "范红");
+
+        assert_eq!(missing_label(OnMissing::Warn), "告警");
+        assert_eq!(missing_label(OnMissing::Error), "报错");
+        assert_eq!(missing_label(OnMissing::Ignore), "忽略");
+    }
+
+    #[test]
+    fn color_helpers_parse_or_fall_back() {
+        assert_eq!(rgb((1, 2, 3)), egui::Color32::from_rgb(1, 2, 3));
+        assert_eq!(rgb_array("C8C8C8", [0, 0, 0]), [200, 200, 200]);
+        assert_eq!(rgb_array("bad", [9, 8, 7]), [9, 8, 7]);
+    }
+
+    #[test]
+    fn restore_defaults_keeps_text_and_font_path() {
+        let mut cfg = Config::default();
+        cfg.content.text = "床前明月光".to_string();
+        cfg.font.path = "/tmp/f.ttf".to_string();
+        cfg.font.index = 3;
+        cfg.page.paper = Paper::A5;
+        cfg.grid.style = GridStyle::Xianben;
+        cfg.content.repeat = 9;
+        cfg.content.mode = Mode::Solid;
+        cfg.output.title = "临时标题".to_string();
+
+        restore_defaults(&mut cfg);
+        assert_eq!(cfg.content.text, "床前明月光");
+        assert_eq!(cfg.font.path, "/tmp/f.ttf");
+        assert_eq!(cfg.font.index, 0);
+        assert_eq!(cfg.page.paper, Paper::A4);
+        assert_eq!(cfg.grid.style, GridStyle::Mizi);
+        assert_eq!(cfg.content.repeat, 3);
+        assert_eq!(cfg.content.mode, Mode::Fanhong);
+        assert_eq!(cfg.output.title, "");
+    }
+
+    #[test]
+    fn show_and_advanced_section_render_headlessly() {
+        let ctx = egui::Context::default();
+        let mut cfg = Config::default();
+        cfg.content.text = "床前明月".to_string();
+        cfg.font.path = "/tmp/font.ttf".to_string();
+        cfg.grid.line_color = "bad".to_string();
+        cfg.content.trace_color = "bad".to_string();
+        cfg.content.solid_color = "bad".to_string();
+        let mut actions = Vec::new();
+        run_ui(&ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                show(ui, &mut cfg, &mut actions);
+            });
+        });
+        assert!(actions.is_empty());
+
+        // 线本模式 + 越界格子 + ttc 路径 + 高级分组
+        cfg.grid.style = GridStyle::Xianben;
+        cfg.grid.cell_mm = 3.0;
+        cfg.font.path = "/tmp/font.ttc".to_string();
+        cfg.font.index = 2;
+        cfg.content.mode = Mode::Trace;
+        cfg.page.paper = Paper::Letter;
+        cfg.content.on_missing = OnMissing::Ignore;
+        run_ui(&ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                show(ui, &mut cfg, &mut actions);
+                advanced_section(ui, &mut cfg, &mut actions);
+            });
+        });
+        assert!(actions.is_empty());
     }
 }

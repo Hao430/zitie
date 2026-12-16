@@ -160,4 +160,96 @@ mod tests {
         let (r, _, _) = parse_hex_color("000000").unwrap();
         assert_eq!(r, 0.0);
     }
+
+    fn require_system_font() -> Option<std::path::PathBuf> {
+        let Some(p) = crate::test_support::system_font() else {
+            eprintln!("跳过：系统未找到可用字体");
+            return None;
+        };
+        Some(p)
+    }
+
+    #[test]
+    fn load_font_bytes_reads_file_and_reports_missing() {
+        let Some(path) = require_system_font() else {
+            return;
+        };
+        let bytes = load_font_bytes(path.to_str().unwrap()).unwrap();
+        assert!(bytes.len() > 12);
+
+        let missing = crate::test_support::temp_path("no-such-font", "ttf");
+        let err = load_font_bytes(missing.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("读取字体失败"), "{err}");
+    }
+
+    #[test]
+    fn parse_face_handles_valid_and_invalid_input() {
+        let Some(path) = require_system_font() else {
+            return;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let face = parse_face(&bytes, 0).unwrap();
+        assert!(face.units_per_em() > 0);
+
+        assert!(parse_face(b"not a font", 0).is_err());
+        assert!(parse_face(&bytes, 9999).is_err());
+    }
+
+    #[test]
+    fn ensure_exists_checks_file_presence() {
+        let Some(path) = require_system_font() else {
+            return;
+        };
+        assert!(ensure_exists(path.to_str().unwrap()).is_ok());
+        let missing = crate::test_support::temp_path("no-such-font", "ttf");
+        let err = ensure_exists(missing.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("字体文件不存在"), "{err}");
+    }
+
+    #[test]
+    fn glyph_bbox_returns_none_for_empty_outline() {
+        let Some(path) = require_system_font() else {
+            return;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let face = parse_face(&bytes, 0).unwrap();
+
+        // 找到有轮廓的字形，再验证空白字符没有轮廓。
+        let has_bbox = "A床永静"
+            .chars()
+            .filter_map(|ch| face.glyph_index(ch))
+            .any(|gid| glyph_bbox(&face, gid).is_some());
+        assert!(has_bbox, "测试字体应至少包含一个带轮廓的字形");
+
+        if let Some(space) = face.glyph_index(' ') {
+            assert!(glyph_bbox(&face, space).is_none());
+        }
+    }
+
+    #[test]
+    fn text_width_accumulates_advances_and_ignores_missing_glyphs() {
+        let Some(path) = require_system_font() else {
+            return;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let face = parse_face(&bytes, 0).unwrap();
+
+        assert_eq!(text_width_mm(&face, "", 16.0), 0.0);
+        let a = text_width_mm(&face, "A", 16.0);
+        assert!(a > 0.0);
+        assert!(text_width_mm(&face, "AA", 16.0) > a);
+
+        // 私有区字符通常不在字体中；找不到时测试退化为验证已有字符宽度不变。
+        let missing_char = (0xE000u32..0xF8FF)
+            .filter_map(char::from_u32)
+            .find(|&ch| face.glyph_index(ch).is_none_or(|g| g.0 == 0));
+        if let Some(ch) = missing_char {
+            let text = format!("A{ch}");
+            assert_eq!(text_width_mm(&face, &text, 16.0), a);
+        }
+    }
 }

@@ -138,6 +138,27 @@ impl Default for ZoomState {
     }
 }
 
+/// 把页码限制在 [0, pages-1]。
+fn clamp_page(page: &mut usize, pages: usize) {
+    let pages = pages.max(1);
+    if *page + 1 > pages {
+        *page = pages - 1;
+    }
+}
+
+/// 由缩放模式与画布尺寸计算 1mm 对应的屏幕点数。
+fn resolve_scale(mode: ZoomMode, manual: f32, canvas: Rect, m: &Metrics) -> f32 {
+    let pad = 28.0;
+    let fit_scale = ((canvas.width() - pad * 2.0) / m.page_w_mm)
+        .min((canvas.height() - pad * 2.0) / m.page_h_mm)
+        .max(0.2);
+    match mode {
+        ZoomMode::Fit => fit_scale,
+        ZoomMode::Actual => style::PX_PER_MM_96DPI,
+        ZoomMode::Manual => style::PX_PER_MM_96DPI * manual,
+    }
+}
+
 /// 画一次预览（含顶部翻页/缩放工具条）。
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -150,15 +171,10 @@ pub fn show(
     show_missing: bool,
 ) {
     let pages = cache.data.as_ref().map(|d| d.pages()).unwrap_or(1).max(1);
-    if *page + 1 > pages {
-        *page = pages - 1;
-    }
+    clamp_page(page, pages);
 
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(*page > 0, egui::Button::new("◀"))
-            .clicked()
-        {
+        if ui.add_enabled(*page > 0, egui::Button::new("◀")).clicked() {
             *page -= 1;
         }
         ui.label(
@@ -211,15 +227,7 @@ pub fn show(
     };
 
     let m = &data.metrics;
-    let pad = 28.0;
-    let fit_scale = ((canvas.width() - pad * 2.0) / m.page_w_mm)
-        .min((canvas.height() - pad * 2.0) / m.page_h_mm)
-        .max(0.2);
-    let scale = match zoom.mode {
-        ZoomMode::Fit => fit_scale,
-        ZoomMode::Actual => style::PX_PER_MM_96DPI,
-        ZoomMode::Manual => style::PX_PER_MM_96DPI * zoom.manual,
-    };
+    let scale = resolve_scale(zoom.mode, zoom.manual, canvas, m);
 
     let size = Vec2::new(m.page_w_mm * scale, m.page_h_mm * scale);
     let paper = Rect::from_center_size(canvas.center(), size);
@@ -289,13 +297,7 @@ fn draw_grid(painter: &egui::Painter, cfg: &Config, m: &Metrics, scale: f32, pro
     }
 }
 
-fn emit(
-    painter: &egui::Painter,
-    p: &Primitive,
-    stroke: Stroke,
-    _scale: f32,
-    proj: Projection<'_>,
-) {
+fn emit(painter: &egui::Painter, p: &Primitive, stroke: Stroke, _scale: f32, proj: Projection<'_>) {
     match *p {
         Primitive::Line {
             x1_mm,
@@ -338,12 +340,8 @@ fn emit_dashed(
         y2_mm,
     } = *p
     {
-        let shapes = egui::Shape::dashed_line(
-            &[proj(x1_mm, y1_mm), proj(x2_mm, y2_mm)],
-            stroke,
-            dash,
-            gap,
-        );
+        let shapes =
+            egui::Shape::dashed_line(&[proj(x1_mm, y1_mm), proj(x2_mm, y2_mm)], stroke, dash, gap);
         painter.extend(shapes);
     }
 }
@@ -404,7 +402,10 @@ fn draw_title_and_pageno(
     if page == 0 && !cfg.output.title.trim().is_empty() {
         let size = style::TITLE_FONT_SIZE_PT / MM_TO_PT * scale;
         painter.text(
-            proj(center_x, m.page_h_mm - m.margin_mm - style::TITLE_BASELINE_OFFSET_MM),
+            proj(
+                center_x,
+                m.page_h_mm - m.margin_mm - style::TITLE_BASELINE_OFFSET_MM,
+            ),
             Align2::CENTER_CENTER,
             &cfg.output.title,
             FontId::new(size, family.clone()),
@@ -481,4 +482,260 @@ fn rgb(c: (u8, u8, u8)) -> Color32 {
 
 fn muted() -> Color32 {
     rgb(style::INK_MUTED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::GridStyle;
+
+    fn input() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1280.0, 800.0),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn run_ui(ctx: &egui::Context, mut f: impl FnMut(&mut egui::Ui)) {
+        let mut out = ctx.run_ui(input(), |ui| f(ui));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn zoom_state_defaults_to_fit() {
+        let z = ZoomState::default();
+        assert_eq!(z.mode, ZoomMode::Fit);
+        assert_eq!(z.manual, 1.0);
+    }
+
+    #[test]
+    fn clamp_page_keeps_page_in_range() {
+        let mut p = 0;
+        clamp_page(&mut p, 3);
+        assert_eq!(p, 0);
+
+        p = 5;
+        clamp_page(&mut p, 3);
+        assert_eq!(p, 2);
+
+        p = 4;
+        clamp_page(&mut p, 0);
+        assert_eq!(p, 0, "pages 为 0 时按 1 页处理");
+    }
+
+    #[test]
+    fn resolve_scale_handles_fit_actual_and_manual() {
+        let m = render::metrics(&Config::default()).unwrap();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let fit = resolve_scale(ZoomMode::Fit, 1.0, canvas, &m);
+        let expect_fit = ((800.0 - 56.0) / 210.0_f32).min((600.0 - 56.0) / 297.0);
+        assert!((fit - expect_fit).abs() < 1e-5, "{fit} vs {expect_fit}");
+
+        assert_eq!(
+            resolve_scale(ZoomMode::Actual, 0.5, canvas, &m),
+            style::PX_PER_MM_96DPI
+        );
+        assert_eq!(
+            resolve_scale(ZoomMode::Manual, 0.5, canvas, &m),
+            style::PX_PER_MM_96DPI * 0.5
+        );
+
+        // 极小画布也不会退到负值/零，最小值 0.2
+        let tiny = Rect::from_min_size(Pos2::ZERO, Vec2::new(10.0, 10.0));
+        assert_eq!(resolve_scale(ZoomMode::Fit, 1.0, tiny, &m), 0.2);
+    }
+
+    #[test]
+    fn font_probe_loads_reports_errors_and_parses_face() {
+        let err = FontProbe::load("  ", 0).err().unwrap();
+        assert!(err.contains("尚未选择字体文件"), "{err}");
+
+        let missing = crate::test_support::temp_path("no-font", "ttf");
+        let err = FontProbe::load(missing.to_str().unwrap(), 0).err().unwrap();
+        assert!(err.contains("读取字体失败"), "{err}");
+
+        let bad = crate::test_support::temp_path("bad-probe-font", "ttf");
+        std::fs::write(&bad, b"not a font").unwrap();
+        let probe = FontProbe::load(bad.to_str().unwrap(), 0).unwrap();
+        assert!(probe.face().is_none());
+        let _ = std::fs::remove_file(&bad);
+
+        if let Some(font) = crate::test_support::system_font() {
+            let probe = FontProbe::load(font.to_str().unwrap(), 0).unwrap();
+            assert!(probe.face().is_some());
+        }
+    }
+
+    fn missing_char_for(probe: &FontProbe) -> Option<char> {
+        let face = probe.face()?;
+        (0xE000u32..0xF8FF)
+            .filter_map(char::from_u32)
+            .find(|&ch| face.glyph_index(ch).is_none_or(|g| g.0 == 0))
+    }
+
+    #[test]
+    fn preview_cache_rebuilds_only_when_invalidated() {
+        let cfg = Config::default();
+        let mut cache = PreviewCache::default();
+        assert!(cache.needs_rebuild(&cfg, 0));
+        cache.refresh(&cfg, None, 0);
+        assert!(!cache.needs_rebuild(&cfg, 0));
+        let data = cache.data.as_ref().unwrap();
+        assert_eq!(data.pages(), 1);
+        assert_eq!(data.hint.as_deref(), Some("输入要练习的文字后即可预览"));
+
+        // 再刷新相同配置：直接返回（覆盖早退分支）
+        cache.refresh(&cfg, None, 0);
+        assert!(!cache.needs_rebuild(&cfg, 0));
+
+        // 配置变化触发重建
+        let mut changed = cfg.clone();
+        changed.grid.style = GridStyle::Fangge;
+        assert!(cache.needs_rebuild(&changed, 0));
+        // 字体版本变化触发重建
+        assert!(cache.needs_rebuild(&cfg, 1));
+
+        // 页面放不下时进入错误状态
+        let mut bad = cfg.clone();
+        bad.page.margin_mm = 100.0;
+        cache.refresh(&bad, None, 1);
+        assert!(cache.data.is_none());
+        assert!(cache
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("页面放不下格子")));
+
+        // 恢复合法配置后清空错误
+        cache.refresh(&cfg, None, 2);
+        assert!(cache.data.is_some());
+        assert!(cache.error.is_none());
+    }
+
+    #[test]
+    fn preview_data_builds_hints_and_detects_missing() {
+        // 有文字但内容全被跳过/非法时提示原始错误
+        let mut cfg = Config::default();
+        cfg.content.text = "，。".to_string();
+        let data = PreviewData::build(&cfg, None).unwrap();
+        assert!(data.rows.is_empty());
+        let hint = data.hint.unwrap();
+        assert!(hint.contains("没有可练习的字"), "{hint}");
+
+        let Some(font) = crate::test_support::system_font() else {
+            eprintln!("跳过：系统未找到可用字体");
+            return;
+        };
+        let probe = FontProbe::load(font.to_str().unwrap(), 0).unwrap();
+        let Some(missing_ch) = missing_char_for(&probe) else {
+            eprintln!("跳过：测试字体覆盖了全部私有区字符");
+            return;
+        };
+
+        if let Some(cjk) = crate::test_support::system_cjk_font_with("床前") {
+            let probe_cjk = FontProbe::load(cjk.to_str().unwrap(), 0).unwrap();
+            cfg.font.path = cjk.to_string_lossy().to_string();
+            cfg.content.text = format!("床前{missing_ch}");
+            let data = PreviewData::build(&cfg, Some(&probe_cjk)).unwrap();
+            assert_eq!(data.missing, vec![missing_ch]);
+            assert!(data.hint.is_none());
+            assert!(!data.rows.is_empty());
+        } else {
+            cfg.font.path = font.to_string_lossy().to_string();
+            cfg.content.text = format!("A{missing_ch}");
+            let data = PreviewData::build(&cfg, Some(&probe)).unwrap();
+            assert_eq!(data.missing, vec![missing_ch]);
+            assert!(data.hint.is_none());
+        }
+    }
+
+    #[test]
+    fn color_or_falls_back_on_bad_hex() {
+        assert_eq!(
+            color_or("112233", (1, 2, 3)),
+            Color32::from_rgb(0x11, 0x22, 0x33)
+        );
+        assert_eq!(color_or("oops", (1, 2, 3)), Color32::from_rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn show_renders_headlessly_with_all_zoom_modes() {
+        let ctx = egui::Context::default();
+        let fonts = FontManager::new(&ctx);
+        let mut cfg = Config::default();
+        cfg.content.text = "床前明月光疑是地上霜举头望明月低头思故乡".to_string();
+        cfg.output.title = "静夜思".to_string();
+        cfg.grid.cell_mm = 30.0;
+        cfg.content.repeat = 3;
+        cfg.content.blanks = 2;
+
+        let mut cache = PreviewCache::default();
+        cache.refresh(&cfg, None, 0);
+        assert!(cache.data.is_some());
+        let pages = cache.data.as_ref().unwrap().pages();
+        assert!(pages > 1, "用例需要多页数据以绘制页码");
+
+        let mut page = 99;
+        let mut zoom = ZoomState::default();
+        run_ui(&ctx, |ui| {
+            show(ui, &cfg, &cache, &fonts, &mut page, &mut zoom, true)
+        });
+        assert!(page < pages);
+
+        // 手动缩放渲染滑块
+        zoom.mode = ZoomMode::Manual;
+        zoom.manual = 0.5;
+        let mut page = 0;
+        run_ui(&ctx, |ui| {
+            show(ui, &cfg, &cache, &fonts, &mut page, &mut zoom, true)
+        });
+
+        // 100% 缩放 + 缺字叠加层（直接构造 missing 数据）
+        zoom.mode = ZoomMode::Actual;
+        let mut data = PreviewData::build(&cfg, None).unwrap();
+        data.missing = vec!['床'];
+        let cache_with_missing = PreviewCache {
+            snapshot: Some(cfg.clone()),
+            epoch_used: 0,
+            data: Some(data),
+            error: None,
+        };
+        run_ui(&ctx, |ui| {
+            show(
+                ui,
+                &cfg,
+                &cache_with_missing,
+                &fonts,
+                &mut page,
+                &mut zoom,
+                true,
+            )
+        });
+        run_ui(&ctx, |ui| {
+            show(
+                ui,
+                &cfg,
+                &cache_with_missing,
+                &fonts,
+                &mut page,
+                &mut zoom,
+                false,
+            )
+        });
+
+        // 空数据：有 error 文案与无 error 文案
+        let mut empty = PreviewCache {
+            error: Some("出错了".to_string()),
+            ..Default::default()
+        };
+        run_ui(&ctx, |ui| {
+            show(ui, &cfg, &empty, &fonts, &mut page, &mut zoom, true)
+        });
+        empty.error = None;
+        run_ui(&ctx, |ui| {
+            show(ui, &cfg, &empty, &fonts, &mut page, &mut zoom, true)
+        });
+    }
 }

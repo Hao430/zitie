@@ -120,3 +120,60 @@ fn launch_gui() -> Result<()> {
     println!("\n当前构建未启用图形界面，请传入配置文件：zitie <配置.toml>");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(prefix: &str, ext: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("zitie-{prefix}-{}.{ext}", std::process::id()))
+    }
+
+    #[test]
+    fn load_config_reads_valid_toml_and_reports_errors() {
+        let path = temp("main-load", "toml");
+        std::fs::write(
+            &path,
+            "[font]\npath = \"a.ttf\"\n[content]\ntext = \"床\"\n",
+        )
+        .unwrap();
+        let cfg = load_config(path.to_str().unwrap()).unwrap();
+        assert_eq!(cfg.font.path, "a.ttf");
+        assert_eq!(cfg.content.text, "床");
+        let _ = std::fs::remove_file(&path);
+
+        let err = load_config("/no/such/config.toml").unwrap_err().to_string();
+        assert!(err.contains("读取配置失败"), "{err}");
+
+        let bad = temp("main-bad", "toml");
+        std::fs::write(&bad, "this is = [not toml").unwrap();
+        let err = load_config(bad.to_str().unwrap()).unwrap_err().to_string();
+        assert!(err.contains("解析 TOML 配置失败"), "{err}");
+        let _ = std::fs::remove_file(&bad);
+    }
+
+    #[test]
+    fn dump_geometry_outputs_expected_sections() {
+        let mut cfg = Config::default();
+        cfg.font.path = "/nonexistent/font.ttf".to_string();
+        cfg.content.text = "床前明月光".to_string();
+        cfg.output.title = "标题".to_string();
+
+        let text = dump_geometry(&cfg).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["config"]["content"]["text"], "床前明月光");
+        assert_eq!(json["metrics"]["cols"], 12);
+        assert_eq!(json["metrics"]["rows_per_page"], 17);
+        assert_eq!(json["grid"]["borders"], 12 * 17);
+        assert_eq!(json["grid"]["guides"], 12 * 17 * 4);
+        assert_eq!(json["layout"]["cells"], 15);
+        assert_eq!(json["layout"]["pages"], 1);
+        assert_eq!(json["grid"]["is_line_style"], false);
+
+        let mut bad = Config::default();
+        bad.content.text = "床".to_string();
+        bad.page.margin_mm = 100.0;
+        let err = dump_geometry(&bad).unwrap_err().to_string();
+        assert!(err.contains("页面放不下格子"), "{err}");
+    }
+}

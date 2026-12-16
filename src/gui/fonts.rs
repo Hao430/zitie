@@ -100,8 +100,10 @@ impl FontManager {
         }
 
         let mut defs = self.defs.clone();
-        defs.font_data
-            .insert(USER_FAMILY.to_owned(), Arc::new(FontData::from_owned(bytes)));
+        defs.font_data.insert(
+            USER_FAMILY.to_owned(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
         // 用户字体作为预览 family 的唯一成员：汉字优先用它
         defs.families.insert(
             FontFamily::Name(USER_FAMILY.into()),
@@ -162,38 +164,163 @@ fn system_cjk_font() -> Option<(String, Vec<u8>)> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
 
-    let pick = PREFERRED_FAMILIES
-        .iter()
-        .find_map(|want| {
-            db.faces()
-                .find(|f| {
-                    f.families
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case(want))
-                })
-                .map(|f| (f.id, f.families.first().map(|(n, _)| n.clone())))
-        })
-        .or_else(|| {
-            db.faces()
-                .find(|f| {
-                    f.families.iter().any(|(name, _)| {
-                        let n = name.to_lowercase();
-                        n.contains("cjk")
-                            || n.contains("hei")
-                            || n.contains("song")
-                            || n.contains("kai")
-                            || n.contains("黑")
-                            || n.contains("宋")
-                            || n.contains("楷")
-                    })
-                })
-                .map(|f| (f.id, f.families.first().map(|(n, _)| n.clone())))
-        })?;
-
-    let (id, family) = pick;
+    let id = pick_face_id(&db)?;
+    let family = db
+        .face(id)
+        .and_then(|f| f.families.first().map(|(n, _)| n.clone()));
     let mut data = None;
     db.with_face_data(id, |bytes, _index| {
         data = Some(bytes.to_vec());
     });
     data.map(|d| (family.unwrap_or_else(|| "系统字体".to_string()), d))
+}
+
+/// 按优先级挑一款中文字体：先匹配常见族名，再按关键字兜底。
+fn pick_face_id(db: &fontdb::Database) -> Option<fontdb::ID> {
+    let preferred = db.faces().find(|f| {
+        f.families.iter().any(|(name, _)| {
+            PREFERRED_FAMILIES
+                .iter()
+                .any(|want| name.eq_ignore_ascii_case(want))
+        })
+    });
+    preferred.map(|f| f.id).or_else(|| {
+        db.faces()
+            .find(|f| f.families.iter().any(|(name, _)| is_cjk_name(name)))
+            .map(|f| f.id)
+    })
+}
+
+fn is_cjk_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("cjk")
+        || n.contains("hei")
+        || n.contains("song")
+        || n.contains("kai")
+        || n.contains("simsun")
+        || name.contains('黑')
+        || name.contains('宋')
+        || name.contains('楷')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cjk_name_keywords_are_recognized() {
+        assert!(is_cjk_name("Noto Sans CJK SC"));
+        assert!(is_cjk_name("WenQuanYi Zen Hei"));
+        assert!(is_cjk_name("SimSun"));
+        assert!(is_cjk_name("KaiTi"));
+        assert!(is_cjk_name("文泉驿正黑"));
+        assert!(is_cjk_name("宋体"));
+        assert!(is_cjk_name("楷体"));
+        assert!(!is_cjk_name("DejaVu Sans"));
+        assert!(!is_cjk_name("Liberation Serif"));
+    }
+
+    #[test]
+    fn pick_face_id_handles_empty_and_system_database() {
+        let empty = fontdb::Database::new();
+        assert!(pick_face_id(&empty).is_none());
+
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        if db.faces().next().is_some() {
+            // 本机通常能匹配到 WQY/Noto 等中文字体
+            let _ = pick_face_id(&db);
+        }
+
+        // 用确定的系统字体构造只含单款字体的数据库
+        if let Some(path) = crate::test_support::system_font() {
+            let bytes = std::fs::read(path).unwrap();
+            let mut one = fontdb::Database::new();
+            one.load_font_data(bytes);
+            // 只要数据库非空，选择函数必须能返回一个有效 ID
+            if one.faces().next().is_some() {
+                assert!(pick_face_id(&one).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn system_cjk_font_returns_loadable_data_or_none() {
+        match system_cjk_font() {
+            Some((family, data)) => {
+                assert!(!family.is_empty());
+                assert!(data.len() > 12);
+            }
+            None => eprintln!("跳过：系统未找到中文字体"),
+        }
+    }
+
+    #[test]
+    fn font_manager_registers_user_font_and_handles_fallbacks() {
+        let ctx = egui::Context::default();
+        let mut fm = FontManager::new(&ctx);
+        assert_eq!(fm.preview_family(), FontFamily::Proportional);
+
+        // 未选择字体
+        fm.sync_user_font(&ctx, "  ", 0);
+        assert_eq!(fm.notice.as_deref(), Some("尚未选择字体文件"));
+        assert!(!fm.user_usable);
+
+        let Some(path) = crate::test_support::system_font() else {
+            eprintln!("跳过：系统未找到可用字体");
+            return;
+        };
+        let path = path.to_string_lossy().to_string();
+
+        // 正常注册
+        fm.sync_user_font(&ctx, &path, 0);
+        assert!(fm.user_usable);
+        assert!(fm.registered.is_some());
+        assert!(fm.notice.is_none());
+        let user_family = FontFamily::Name(USER_FAMILY.into());
+        assert_eq!(fm.preview_family(), user_family);
+
+        // 相同 key 不重复注册（early return）
+        let before = fm.registered.clone();
+        fm.sync_user_font(&ctx, &path, 0);
+        assert_eq!(fm.registered, before);
+
+        // 取消：传入空路径走 unregister
+        fm.sync_user_font(&ctx, "", 0);
+        assert!(!fm.user_usable);
+        assert_eq!(fm.preview_family(), FontFamily::Proportional);
+
+        // 再次注册后切到 ttc face>0：应注销并提示回退
+        fm.sync_user_font(&ctx, &path, 0);
+        fm.sync_user_font(&ctx, &path, 1);
+        assert!(!fm.user_usable);
+        assert!(fm
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("非最终字体")));
+        assert_eq!(fm.preview_family(), FontFamily::Proportional);
+
+        // 读取失败
+        let missing = crate::test_support::temp_path("no-ui-font", "ttf")
+            .to_string_lossy()
+            .to_string();
+        fm.sync_user_font(&ctx, &missing, 0);
+        assert!(!fm.user_usable);
+        assert!(fm
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("读取字体失败")));
+
+        // 手动指定界面字体
+        fm.set_ui_font(&ctx, &path);
+        assert!(fm
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("界面字体已切换")));
+        fm.set_ui_font(&ctx, &missing);
+        assert!(fm
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("读取界面字体失败")));
+    }
 }

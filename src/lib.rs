@@ -10,5 +10,8 @@ pub mod layout;
 pub mod render;
 pub mod style;
 
+#[cfg(test)]
+mod test_support;
+
 #[cfg(feature = "gui")]
 pub mod gui;
