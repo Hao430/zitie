@@ -50,11 +50,26 @@ fn system_fonts() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = vec![
         PathBuf::from("/usr/share/fonts"),
         PathBuf::from("/usr/local/share/fonts"),
+        PathBuf::from("/System/Library/Fonts"),
+        PathBuf::from("/Library/Fonts"),
     ];
     if let Some(home) = std::env::var_os("HOME") {
         let h = PathBuf::from(home);
         roots.push(h.join(".fonts"));
         roots.push(h.join(".local/share/fonts"));
+    }
+    let windir = std::env::var_os("WINDIR")
+        .or_else(|| std::env::var_os("SystemRoot"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    roots.push(windir.join("Fonts"));
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(
+            PathBuf::from(local)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Fonts"),
+        );
     }
     let mut out = Vec::new();
     for root in roots {
@@ -62,7 +77,12 @@ fn system_fonts() -> Vec<PathBuf> {
     }
     out.sort_by_key(|p| {
         let name = p.to_string_lossy().to_lowercase();
-        let rank = if name.contains("wqy") || name.contains("noto") {
+        let rank = if [
+            "wqy", "noto", "msyh", "simsun", "simhei", "simkai", "simfang", "msjh",
+        ]
+        .iter()
+        .any(|k| name.contains(k))
+        {
             0
         } else if name.contains("dejavu") || name.contains("liberation") {
             1

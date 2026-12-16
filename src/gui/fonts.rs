@@ -26,6 +26,14 @@ const PREFERRED_FAMILIES: &[&str] = &[
     "Droid Sans Fallback",
 ];
 
+/// 从系统字体库挑出的中文字体：界面嵌入用字节 + 可写入配置的文件定位。
+pub(super) struct SystemCjkFont {
+    family: String,
+    data: Vec<u8>,
+    /// (字体文件路径, face 序号)；字体以二进制形式加载时为 None。
+    file: Option<(String, u32)>,
+}
+
 /// 管理 egui 侧的字体注册状态。
 pub struct FontManager {
     defs: FontDefinitions,
@@ -35,6 +43,8 @@ pub struct FontManager {
     user_usable: bool,
     /// 面向用户的提示（缺字体、回退等）。
     pub notice: Option<String>,
+    /// 启动时探测到的系统字体文件（供首次启动自动填入配置）。
+    system_file: Option<(String, u32)>,
 }
 
 impl FontManager {
@@ -42,10 +52,10 @@ impl FontManager {
     pub fn new(ctx: &egui::Context) -> Self {
         let mut defs = FontDefinitions::default();
 
-        let notice = match system_cjk_font() {
-            Some((family, data)) => {
+        let (notice, system_file) = match system_cjk_font() {
+            Some(font) => {
                 defs.font_data
-                    .insert(UI_CJK.to_owned(), Arc::new(FontData::from_owned(data)));
+                    .insert(UI_CJK.to_owned(), Arc::new(FontData::from_owned(font.data)));
                 // 追加到末尾：西文仍用默认字体，中文回退到 CJK
                 for family_id in [FontFamily::Proportional, FontFamily::Monospace] {
                     defs.families
@@ -53,9 +63,13 @@ impl FontManager {
                         .or_default()
                         .push(UI_CJK.to_owned());
                 }
-                Some(format!("界面字体：{family}"))
+                let notice = Some(format!("界面字体：{}", font.family));
+                (notice, font.file)
             }
-            None => Some("未找到系统中文字体，界面可能显示方框，请手动选择字体".to_string()),
+            None => (
+                Some("未找到系统中文字体，界面可能显示方框，请手动选择字体".to_string()),
+                None,
+            ),
         };
 
         ctx.set_fonts(defs.clone());
@@ -64,7 +78,13 @@ impl FontManager {
             registered: None,
             user_usable: false,
             notice,
+            system_file,
         }
+    }
+
+    /// 启动时探测到的系统字体 (路径, face 序号)，用于首次启动自动填入配置。
+    pub fn system_font_file(&self) -> Option<(String, u32)> {
+        self.system_file.clone()
     }
 
     /// 用户字帖字体变化时重新注册（仅在 path/index 改变时真正重建 atlas）。
@@ -159,20 +179,29 @@ impl FontManager {
     }
 }
 
-/// 从系统字体库挑一款覆盖中文的字体，返回 (族名, 字体字节)。
-fn system_cjk_font() -> Option<(String, Vec<u8>)> {
+/// 从系统字体库挑一款覆盖中文的字体。
+fn system_cjk_font() -> Option<SystemCjkFont> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
 
     let id = pick_face_id(&db)?;
-    let family = db
-        .face(id)
-        .and_then(|f| f.families.first().map(|(n, _)| n.clone()));
+    let info = db.face(id)?;
+    let family = info.families.first().map(|(n, _)| n.clone());
+    let file = match &info.source {
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+            Some((path.to_string_lossy().to_string(), info.index))
+        }
+        _ => None,
+    };
     let mut data = None;
     db.with_face_data(id, |bytes, _index| {
         data = Some(bytes.to_vec());
     });
-    data.map(|d| (family.unwrap_or_else(|| "系统字体".to_string()), d))
+    data.map(|data| SystemCjkFont {
+        family: family.unwrap_or_else(|| "系统字体".to_string()),
+        data,
+        file,
+    })
 }
 
 /// 按优先级挑一款中文字体：先匹配常见族名，再按关键字兜底。
@@ -247,11 +276,31 @@ mod tests {
     #[test]
     fn system_cjk_font_returns_loadable_data_or_none() {
         match system_cjk_font() {
-            Some((family, data)) => {
-                assert!(!family.is_empty());
-                assert!(data.len() > 12);
+            Some(font) => {
+                assert!(!font.family.is_empty());
+                assert!(font.data.len() > 12);
+                if let Some((path, index)) = font.file {
+                    assert!(std::path::Path::new(&path).exists(), "{path}");
+                    assert!(std::fs::metadata(&path).unwrap().len() > 0);
+                    let _ = index;
+                }
             }
             None => eprintln!("跳过：系统未找到中文字体"),
+        }
+    }
+
+    #[test]
+    fn font_manager_exposes_system_font_file() {
+        let ctx = egui::Context::default();
+        let fm = FontManager::new(&ctx);
+        match fm.system_font_file() {
+            Some((path, _index)) => {
+                assert!(std::path::Path::new(&path).exists(), "{path}");
+            }
+            None => {
+                // 有些环境字体只以内存数据形式存在或没有系统字体
+                assert!(fm.notice.is_some());
+            }
         }
     }
 

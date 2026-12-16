@@ -18,4 +18,40 @@ done
 # 生成 128x128 RGBA 原始像素，供 egui IconData 直接使用（免运行时解码依赖）
 "${FFMPEG[@]}" -vf "scale=128:128:flags=lanczos" -frames:v 1 -f rawvideo -pix_fmt rgba "$RAW"
 
-echo "已生成图标：PNG 16/32/48/64/128/256 与 $RAW"
+# 生成多尺寸 ICO（PNG 压缩条目，Vista+ 支持），供 Windows 可执行文件资源使用
+python3 - <<'PY'
+import pathlib
+import struct
+
+sizes = [16, 32, 48, 64, 128, 256]
+images = []
+for size in sizes:
+    data = pathlib.Path(f"assets/icons/hicolor/{size}x{size}/apps/zitie.png").read_bytes()
+    images.append((size, data))
+
+header = struct.pack("<HHH", 0, 1, len(images))
+offset = 6 + 16 * len(images)
+entries = []
+blobs = []
+for size, data in images:
+    dimension = 0 if size >= 256 else size
+    entries.append(
+        struct.pack(
+            "<BBBBHHII",
+            dimension,
+            dimension,
+            0,
+            0,
+            1,
+            32,
+            len(data),
+            offset,
+        )
+    )
+    blobs.append(data)
+    offset += len(data)
+
+pathlib.Path("assets/icons/zitie.ico").write_bytes(header + b"".join(entries) + b"".join(blobs))
+PY
+
+echo "已生成图标：PNG 16/32/48/64/128/256、$RAW 与 assets/icons/zitie.ico"

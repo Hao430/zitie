@@ -34,6 +34,34 @@ fn window_icon_raw_rgba_matches_128() {
 }
 
 #[test]
+fn windows_ico_contains_all_sizes() {
+    let bytes = std::fs::read("assets/icons/zitie.ico").unwrap();
+    assert!(bytes.len() > 6);
+    assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 0, "ICO reserved");
+    assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 1, "ICO type");
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    assert_eq!(count, SIZES.len());
+
+    let mut dims = Vec::new();
+    for i in 0..count {
+        let base = 6 + i * 16;
+        let w = bytes[base] as u32;
+        let h = bytes[base + 1] as u32;
+        let w = if w == 0 { 256 } else { w };
+        let h = if h == 0 { 256 } else { h };
+        dims.push((w, h));
+
+        let size = u32::from_le_bytes(bytes[base + 8..base + 12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(bytes[base + 12..base + 16].try_into().unwrap()) as usize;
+        assert!(offset + size <= bytes.len(), "ICO 条目越界");
+        assert_eq!(&bytes[offset..offset + 8], b"\x89PNG\r\n\x1a\n");
+        let (pw, ph) = png_dimensions(&bytes[offset..offset + size]);
+        assert_eq!((pw, ph), (w, h));
+    }
+    assert_eq!(dims, SIZES.iter().map(|&s| (s, s)).collect::<Vec<_>>());
+}
+
+#[test]
 fn icon_svg_and_desktop_entry_exist() {
     let svg = std::fs::read_to_string("assets/icons/zitie.svg").unwrap();
     assert!(svg.contains("<svg"));

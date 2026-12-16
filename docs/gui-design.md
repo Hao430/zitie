@@ -231,7 +231,7 @@ egui 默认字体不含 CJK，界面与预览都会出现方框。方案：
 ## 九、打包形态
 
 - 单 exe：无参数开 GUI，带参数走 CLI（判定规则见第三节第 1 条）。
-- Windows release 的控制台窗口问题：`windows_subsystem="windows"` 会隐藏控制台但牺牲 CLI 输出。本轮**保留控制台**，文档注明；若后续要"无控制台 GUI"，再拆 `zitie-gui` 独立 bin，或采用"启动时按参数决定是否 `AttachConsole`"的折中方案。
+- Windows release 使用 `windows_subsystem="windows"`：双击启动 GUI 不弹控制台；带参数启动时通过 `AttachConsole(ATTACH_PARENT_PROCESS)` 附着父控制台并按需重绑 `CONOUT$`/`CONIN$`，命令行输出与 `--dump-geometry` 重定向仍可用。exe 通过 `build.rs` + `winresource` 内嵌 `.ico` 与版本信息；首次启动自动探测系统字体填入配置；最近配置存放于 `%APPDATA%\zitie\`。
 
 ## 十、分阶段实施（前置门禁 G1/G2 通过后）
 

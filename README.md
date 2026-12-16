@@ -17,7 +17,33 @@ cargo build --release --no-default-features   # 只编命令行，不依赖任�
 
 - **Linux**：需要 OpenGL 运行时（Mesa 即可）与 `libxkbcommon-x11`（X11 后端）或 wayland 相关库；文件对话框走 `xdg-desktop-portal`（`rfd` 的 `xdg-portal` 后端，不需要 GTK 开发包）。
   - Ubuntu/Debian 可安装：`libxkbcommon-x11-0`、`libgl1`、`xdg-desktop-portal`
-- **Windows / macOS**：使用系统自带图形栈，无额外依赖。
+- **Windows**：使用系统自带图形栈与文件对话框，无额外运行依赖；直接使用 release 的 `zitie.exe`。
+- **macOS**：使用系统自带图形栈，无额外依赖。
+
+### Windows 构建与使用
+
+在 Windows 上（PowerShell / cmd）或 GitHub Actions（见 `.github/workflows/windows.yml`）：
+
+```powershell
+cargo build --release
+# 产物：target\release\zitie.exe
+```
+
+从 Linux 交叉编译（需要 `mingw-w64` 的链接器与 `windres`）：
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+# 产物：target/x86_64-pc-windows-gnu/release/zitie.exe
+```
+
+Windows 版特性：
+
+- release 为 GUI 子系统，双击启动不弹黑色控制台；带参数从命令行启动时会附着到父控制台输出，`>` 重定向保持有效。
+- 首次启动自动探测系统中文（或任意可用）字体填入字体路径，可直接输入文字预览与导出；也可手动选择 `.ttf/.otf/.ttc`。
+- 最近配置保存在 `%APPDATA%\zitie\recent-configs.txt`。
+- 可执行文件内嵌 `assets/icons/zitie.ico` 图标与版本信息（由 `build.rs` 通过 `winresource` 生成，需要 `rc.exe` 或 `windres`）。
+- 测试会自动扫描 `%WINDIR%\Fonts` 等目录（也支持 `ZITIE_TEST_FONT` 指定字体）。
 
 ### Linux 桌面安装
 

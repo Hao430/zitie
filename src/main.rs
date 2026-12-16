@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use anyhow::{Context, Result};
 #[cfg(not(feature = "gui"))]
 use clap::CommandFactory;
@@ -19,9 +21,65 @@ struct Cli {
 }
 
 fn main() {
+    #[cfg(windows)]
+    init_windows_console();
     if let Err(e) = run() {
         eprintln!("错误: {e:#}");
         std::process::exit(1);
+    }
+}
+
+/// Windows release 为 GUI 子系统（双击不弹控制台）。
+/// 带参数从命令行启动时附着到父控制台，并仅在标准句柄无效时重绑 CONOUT$/CONIN$。
+#[cfg(windows)]
+fn init_windows_console() {
+    #[cfg(not(debug_assertions))]
+    {
+        if std::env::args_os().len() <= 1 {
+            return;
+        }
+        use std::ptr;
+        use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        use windows_sys::Win32::System::Console::{
+            AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+            STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+
+        unsafe {
+            if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+                return;
+            }
+            let open = |name: &str| -> windows_sys::Win32::Foundation::HANDLE {
+                let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                CreateFileW(
+                    wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            let existing_out = GetStdHandle(STD_OUTPUT_HANDLE);
+            if existing_out.is_null() || existing_out == INVALID_HANDLE_VALUE {
+                let out = open("CONOUT$");
+                if out != INVALID_HANDLE_VALUE {
+                    let _ = SetStdHandle(STD_OUTPUT_HANDLE, out);
+                    let _ = SetStdHandle(STD_ERROR_HANDLE, out);
+                }
+            }
+            let existing_in = GetStdHandle(STD_INPUT_HANDLE);
+            if existing_in.is_null() || existing_in == INVALID_HANDLE_VALUE {
+                let input = open("CONIN$");
+                if input != INVALID_HANDLE_VALUE {
+                    let _ = SetStdHandle(STD_INPUT_HANDLE, input);
+                }
+            }
+        }
     }
 }
 

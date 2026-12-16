@@ -117,8 +117,15 @@ impl App {
     /// 用给定 egui 上下文与对话框实现构造应用（无窗口测试入口）。
     fn from_context(ctx: &egui::Context, dialogs: Box<dyn FileDialogs>) -> Self {
         style_up(ctx);
-        let cfg = Config::default();
+        let mut cfg = Config::default();
         let fonts = FontManager::new(ctx);
+        // 首次启动自动填入探测到的系统字体（Windows 上通常是微软雅黑/宋体）。
+        if cfg.font.path.trim().is_empty() {
+            if let Some((path, index)) = fonts.system_font_file() {
+                cfg.font.path = path;
+                cfg.font.index = index;
+            }
+        }
         let recent_store = recent_file();
         let recent = recent_store
             .as_deref()
@@ -630,8 +637,19 @@ fn load_config(path: &std::path::Path) -> Result<Config> {
     toml::from_str(&text).context("解析 TOML 配置失败")
 }
 
-/// 最近列表的存放位置（XDG 数据目录），不污染用户配置目录。
-fn recent_file_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+/// 最近列表的存放位置，不污染用户配置目录：
+/// Windows 用 `%APPDATA%\zitie\recent-configs.txt`，其他平台用 XDG 数据目录。
+fn recent_file_from(
+    xdg: Option<OsString>,
+    home: Option<OsString>,
+    appdata: Option<OsString>,
+    localappdata: Option<OsString>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if windows {
+        let base = appdata.or(localappdata).or(home)?;
+        return Some(PathBuf::from(base).join("zitie").join("recent-configs.txt"));
+    }
     let base = xdg
         .map(PathBuf::from)
         .or_else(|| home.map(|h| PathBuf::from(h).join(".local/share")))?;
@@ -643,7 +661,13 @@ fn recent_file_in(base: &Path) -> PathBuf {
 }
 
 fn recent_file() -> Option<PathBuf> {
-    recent_file_from(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+    recent_file_from(
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::var_os("HOME"),
+        std::env::var_os("APPDATA"),
+        std::env::var_os("LOCALAPPDATA"),
+        cfg!(windows),
+    )
 }
 
 fn load_recent_from(path: &Path) -> Vec<PathBuf> {
@@ -776,6 +800,19 @@ mod tests {
         assert_eq!(icon.height, ICON_SIZE);
         assert_eq!(icon.rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         assert!(icon.rgba.chunks_exact(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn startup_autofills_detected_system_font() {
+        let (app, _ctx, _state) = test_app();
+        if let Some((path, index)) = app.fonts.system_font_file() {
+            assert_eq!(app.cfg.font.path, path, "启动时应自动填入系统字体路径");
+            assert_eq!(app.cfg.font.index, index);
+            assert!(std::path::Path::new(&app.cfg.font.path).exists());
+            assert!(!app.dirty(), "自动发现字体不应标记为未保存");
+        } else {
+            assert!(app.cfg.font.path.is_empty());
+        }
     }
 
     #[test]
@@ -1051,14 +1088,55 @@ mod tests {
 
     #[test]
     fn recent_path_helpers_are_pure_and_safe() {
-        let xdg = recent_file_from(Some(OsString::from("/data/xdg")), None).unwrap();
+        let xdg =
+            recent_file_from(Some(OsString::from("/data/xdg")), None, None, None, false).unwrap();
         assert_eq!(xdg, PathBuf::from("/data/xdg/zitie/recent-configs.txt"));
-        let home = recent_file_from(None, Some(OsString::from("/home/u"))).unwrap();
+        let home =
+            recent_file_from(None, Some(OsString::from("/home/u")), None, None, false).unwrap();
         assert_eq!(
             home,
             PathBuf::from("/home/u/.local/share/zitie/recent-configs.txt")
         );
-        assert!(recent_file_from(None, None).is_none());
+        assert!(recent_file_from(None, None, None, None, false).is_none());
+
+        // Windows：优先 APPDATA，其次 LOCALAPPDATA / HOME
+        let win = recent_file_from(
+            Some(OsString::from("/unused")),
+            Some(OsString::from(r"C:\Users\u")),
+            Some(OsString::from(r"C:\Users\u\AppData\Roaming")),
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            win,
+            PathBuf::from(r"C:\Users\u\AppData\Roaming")
+                .join("zitie")
+                .join("recent-configs.txt")
+        );
+        let win_local = recent_file_from(
+            None,
+            None,
+            None,
+            Some(OsString::from(r"C:\Users\u\AppData\Local")),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            win_local,
+            PathBuf::from(r"C:\Users\u\AppData\Local")
+                .join("zitie")
+                .join("recent-configs.txt")
+        );
+        let win_home =
+            recent_file_from(None, Some(OsString::from(r"C:\Users\u")), None, None, true).unwrap();
+        assert_eq!(
+            win_home,
+            PathBuf::from(r"C:\Users\u")
+                .join("zitie")
+                .join("recent-configs.txt")
+        );
+        assert!(recent_file_from(None, None, None, None, true).is_none());
         assert_eq!(
             recent_file_in(Path::new("/base")),
             PathBuf::from("/base/zitie/recent-configs.txt")
