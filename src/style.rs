@@ -39,6 +39,27 @@ pub const CANVAS_BG: (u8, u8, u8) = (233, 231, 225);
 /// 纸张颜色（宣纸暖白）。
 pub const PAPER_BG: (u8, u8, u8) = (255, 253, 247);
 
+/// 侧栏背景（暖白偏灰）。
+pub const SIDEBAR_BG: (u8, u8, u8) = (248, 246, 240);
+
+/// 顶栏/底栏背景。
+pub const TOOLBAR_BG: (u8, u8, u8) = (255, 254, 250);
+
+/// 卡片/控件背景。
+pub const CARD_BG: (u8, u8, u8) = (255, 255, 252);
+
+/// 分隔线/边框。
+pub const BORDER: (u8, u8, u8) = (232, 226, 214);
+
+/// 悬停背景。
+pub const HOVER_BG: (u8, u8, u8) = (242, 238, 230);
+
+/// 选中/按下背景。
+pub const ACTIVE_BG: (u8, u8, u8) = (233, 228, 218);
+
+/// 成功/正常状态色。
+pub const SUCCESS: (u8, u8, u8) = (46, 125, 50);
+
 /// 文字主色（墨色）。
 pub const INK: (u8, u8, u8) = (26, 26, 26);
 

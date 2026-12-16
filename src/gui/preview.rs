@@ -4,7 +4,7 @@
 //! 预览侧只做毫米 → 屏幕点的线性缩放，不做任何版式推导。
 
 use anyhow::Result;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, Vec2};
 use ttf_parser::Face;
 
 use crate::config::Config;
@@ -173,43 +173,81 @@ pub fn show(
     let pages = cache.data.as_ref().map(|d| d.pages()).unwrap_or(1).max(1);
     clamp_page(page, pages);
 
-    ui.horizontal(|ui| {
-        if ui.add_enabled(*page > 0, egui::Button::new("◀")).clicked() {
-            *page -= 1;
-        }
-        ui.label(
-            egui::RichText::new(format!("第 {} / {} 页", *page + 1, pages))
-                .color(muted())
-                .size(13.0),
-        );
-        if ui
-            .add_enabled(*page + 1 < pages, egui::Button::new("▶"))
-            .clicked()
-        {
-            *page += 1;
-        }
-        ui.separator();
-        ui.selectable_value(&mut zoom.mode, ZoomMode::Fit, "适配窗口");
-        ui.selectable_value(&mut zoom.mode, ZoomMode::Actual, "100%");
-        ui.selectable_value(&mut zoom.mode, ZoomMode::Manual, "手动");
-        if zoom.mode == ZoomMode::Manual {
-            ui.add(
-                egui::Slider::new(&mut zoom.manual, 0.25..=4.0)
-                    .show_value(false)
-                    .fixed_decimals(2),
-            );
-            ui.label(
-                egui::RichText::new(format!("{:.0}%", zoom.manual * 100.0))
-                    .color(muted())
-                    .size(12.0),
-            );
-        }
-    });
-    ui.add_space(6.0);
+    let toolbar_w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(toolbar_w, 32.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            if ui
+                .add_enabled(
+                    *page > 0,
+                    egui::Button::new(RichText::new("‹").size(18.0))
+                        .fill(rgb(style::CARD_BG))
+                        .stroke(Stroke::new(1.0, rgb(style::BORDER)))
+                        .corner_radius(8)
+                        .min_size(Vec2::new(30.0, 28.0)),
+                )
+                .clicked()
+            {
+                *page -= 1;
+            }
+            egui::Frame::new()
+                .fill(rgb(style::CARD_BG))
+                .stroke(Stroke::new(1.0, rgb(style::BORDER)))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("第 {} / {} 页", *page + 1, pages))
+                            .color(rgb(style::INK))
+                            .size(12.5),
+                    );
+                });
+            if ui
+                .add_enabled(
+                    *page + 1 < pages,
+                    egui::Button::new(RichText::new("›").size(18.0))
+                        .fill(rgb(style::CARD_BG))
+                        .stroke(Stroke::new(1.0, rgb(style::BORDER)))
+                        .corner_radius(8)
+                        .min_size(Vec2::new(30.0, 28.0)),
+                )
+                .clicked()
+            {
+                *page += 1;
+            }
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(4.0);
+            for (mode, label) in [
+                (ZoomMode::Fit, "适配窗口"),
+                (ZoomMode::Actual, "100%"),
+                (ZoomMode::Manual, "手动"),
+            ] {
+                if zoom_pill(ui, zoom.mode == mode, label) {
+                    zoom.mode = mode;
+                }
+            }
+            if zoom.mode == ZoomMode::Manual {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Slider::new(&mut zoom.manual, 0.25..=4.0)
+                        .show_value(false)
+                        .fixed_decimals(2),
+                );
+                ui.label(
+                    RichText::new(format!("{:.0}%", zoom.manual * 100.0))
+                        .color(muted())
+                        .size(12.0),
+                );
+            }
+        },
+    );
+    ui.add_space(8.0);
 
     let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::drag());
     let canvas = response.rect;
-    painter.rect_filled(canvas, 0.0, rgb(style::CANVAS_BG));
+    painter.rect_filled(canvas, 12.0, rgb(style::CANVAS_BG));
 
     let Some(data) = cache.data.as_ref() else {
         let msg = cache
@@ -232,13 +270,18 @@ pub fn show(
     let size = Vec2::new(m.page_w_mm * scale, m.page_h_mm * scale);
     let paper = Rect::from_center_size(canvas.center(), size);
 
-    // 纸张与阴影
+    // 纸张与柔和阴影
     painter.rect_filled(
-        paper.translate(Vec2::new(3.0, 4.0)),
-        2.0,
-        Color32::from_black_alpha(24),
+        paper.translate(Vec2::new(4.0, 6.0)),
+        3.0,
+        Color32::from_black_alpha(16),
     );
-    painter.rect_filled(paper, 2.0, rgb(style::PAPER_BG));
+    painter.rect_filled(
+        paper.translate(Vec2::new(2.0, 3.0)),
+        3.0,
+        Color32::from_black_alpha(18),
+    );
+    painter.rect_filled(paper, 3.0, rgb(style::PAPER_BG));
 
     let proj = |x_mm: f32, y_mm: f32| -> Pos2 {
         Pos2::new(paper.min.x + x_mm * scale, paper.max.y - y_mm * scale)
@@ -482,6 +525,25 @@ fn rgb(c: (u8, u8, u8)) -> Color32 {
 
 fn muted() -> Color32 {
     rgb(style::INK_MUTED)
+}
+
+fn zoom_pill(ui: &mut egui::Ui, selected: bool, label: &str) -> bool {
+    let text = RichText::new(label).size(12.5).color(if selected {
+        Color32::WHITE
+    } else {
+        rgb(style::INK)
+    });
+    let mut button = egui::Button::new(text)
+        .corner_radius(9)
+        .min_size(Vec2::new(0.0, 28.0));
+    button = if selected {
+        button.fill(rgb(style::INK)).stroke(Stroke::NONE)
+    } else {
+        button
+            .fill(rgb(style::CARD_BG))
+            .stroke(Stroke::new(1.0, rgb(style::BORDER)))
+    };
+    ui.add(button).clicked()
 }
 
 #[cfg(test)]

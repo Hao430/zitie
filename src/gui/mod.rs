@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use egui::{Color32, RichText};
+use egui::{Color32, RichText, Stroke};
 
 use crate::config::{Config, OnMissing};
 use crate::render;
@@ -90,6 +90,8 @@ struct App {
     page: usize,
     zoom: ZoomState,
     show_missing: bool,
+    /// 左侧参数面板当前分组。
+    panel_tab: form::Tab,
     preview: PreviewCache,
     fonts: FontManager,
     probe: Option<FontProbe>,
@@ -138,6 +140,7 @@ impl App {
             page: 0,
             zoom: ZoomState::default(),
             show_missing: true,
+            panel_tab: form::Tab::Content,
             preview: PreviewCache::default(),
             fonts,
             probe: None,
@@ -479,80 +482,119 @@ impl App {
         let export_blocked = self.cfg.content.on_missing == OnMissing::Error && missing_count > 0;
         let recent = self.recent.clone();
 
-        egui::Panel::top("toolbar").exact_size(46.0).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.label(
-                    RichText::new("字帖工坊")
-                        .size(17.0)
-                        .strong()
-                        .color(rgb(style::INK)),
-                );
-                if dirty {
+        egui::Panel::top("toolbar")
+            .exact_size(56.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(rgb(style::TOOLBAR_BG))
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    egui::Frame::new()
+                        .fill(rgb(style::INK))
+                        .corner_radius(10)
+                        .inner_margin(egui::Margin::symmetric(9, 5))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("字")
+                                    .size(17.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                        });
+                    ui.add_space(4.0);
                     ui.label(
-                        RichText::new("·未保存")
-                            .size(11.5)
-                            .color(rgb(style::ACCENT)),
+                        RichText::new("字帖工坊")
+                            .size(18.0)
+                            .strong()
+                            .color(rgb(style::INK)),
                     );
-                }
-                ui.add_space(12.0);
-                if ui.button("打开配置").clicked() {
-                    actions.push(Action::OpenConfig);
-                }
-                if ui.button("保存配置").clicked() {
-                    actions.push(Action::SaveConfig);
-                }
-                if ui.button("另存为…").clicked() {
-                    actions.push(Action::SaveConfigAs);
-                }
-                if !recent.is_empty() {
-                    ui.menu_button("最近 ▾", |ui| {
-                        for path in &recent {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| path.display().to_string());
-                            if ui
-                                .button(name)
-                                .on_hover_text(path.display().to_string())
-                                .clicked()
-                            {
-                                actions.push(Action::OpenRecent(path.clone()));
+                    if dirty {
+                        egui::Frame::new()
+                            .fill(rgb(style::ACCENT).gamma_multiply(0.10))
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(8, 3))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("未保存")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(rgb(style::ACCENT)),
+                                );
+                            });
+                    }
+                    ui.add_space(14.0);
+                    if ui.add(secondary_button("打开配置")).clicked() {
+                        actions.push(Action::OpenConfig);
+                    }
+                    if ui.add(secondary_button("保存配置")).clicked() {
+                        actions.push(Action::SaveConfig);
+                    }
+                    if ui.add(secondary_button("另存为…")).clicked() {
+                        actions.push(Action::SaveConfigAs);
+                    }
+                    if !recent.is_empty() {
+                        ui.menu_button("最近 ▾", |ui| {
+                            for path in &recent {
+                                let name = path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| path.display().to_string());
+                                if ui
+                                    .button(name)
+                                    .on_hover_text(path.display().to_string())
+                                    .clicked()
+                                {
+                                    actions.push(Action::OpenRecent(path.clone()));
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("清空列表").clicked() {
+                                actions.push(Action::ClearRecent);
                                 ui.close();
                             }
-                        }
-                        ui.separator();
-                        if ui.button("清空列表").clicked() {
-                            actions.push(Action::ClearRecent);
-                            ui.close();
-                        }
-                    });
-                }
+                        });
+                    }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if exporting {
-                        "导出中…"
-                    } else {
-                        "导出 PDF"
-                    };
-                    let enabled = !exporting && !export_blocked;
-                    let mut button =
-                        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE));
-                    if enabled {
-                        button = button.fill(rgb(style::ACCENT));
-                    }
-                    if ui.add_enabled(enabled, button).clicked() {
-                        actions.push(Action::Export);
-                    }
-                    ui.checkbox(&mut self.show_missing, "缺字标注");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if exporting {
+                            "导出中…"
+                        } else {
+                            "导出 PDF"
+                        };
+                        let enabled = !exporting && !export_blocked;
+                        let fill = if enabled {
+                            rgb(style::ACCENT)
+                        } else {
+                            rgb(style::ACCENT).gamma_multiply(0.45)
+                        };
+                        let button =
+                            egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
+                                .fill(fill)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(10)
+                                .min_size(egui::vec2(108.0, 34.0));
+                        if ui.add_enabled(enabled, button).clicked() {
+                            actions.push(Action::Export);
+                        }
+                        ui.add_space(10.0);
+                        ui.checkbox(&mut self.show_missing, "缺字标注");
+                    });
                 });
             });
-        });
 
         let status = self.status.clone();
         let cells = self.cell_count();
         let pages = self.pages();
         egui::Panel::bottom("status")
-            .exact_size(28.0)
+            .exact_size(30.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(rgb(style::TOOLBAR_BG))
+                    .inner_margin(egui::Margin::symmetric(16, 4)),
+            )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
@@ -562,12 +604,12 @@ impl App {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (text, color) = if missing_count == 0 {
-                            ("缺字：无".to_string(), Color32::from_rgb(46, 125, 50))
+                            ("缺字：无".to_string(), rgb(style::SUCCESS))
                         } else {
                             (format!("缺字：{missing_count} 个"), rgb(style::ACCENT))
                         };
                         ui.label(RichText::new(text).size(12.0).color(color));
-                        ui.separator();
+                        ui.label(RichText::new("·").size(12.0).color(rgb(style::INK_MUTED)));
                         ui.label(
                             RichText::new(format!("{cells} 格 · {pages} 页"))
                                 .size(12.0)
@@ -579,28 +621,35 @@ impl App {
 
         egui::Panel::left("params")
             .resizable(true)
-            .default_size(366.0)
-            .min_size(300.0)
-            .max_size(520.0)
+            .default_size(392.0)
+            .min_size(340.0)
+            .max_size(560.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(rgb(style::SIDEBAR_BG))
+                    .inner_margin(egui::Margin::symmetric(16, 14)),
+            )
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        form::show(ui, &mut self.cfg, &mut actions);
-                    });
+                form::show(ui, &mut self.cfg, &mut self.panel_tab, &mut actions);
             });
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            preview::show(
-                ui,
-                &self.cfg,
-                &self.preview,
-                &self.fonts,
-                &mut self.page,
-                &mut self.zoom,
-                self.show_missing,
-            );
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(rgb(style::TOOLBAR_BG))
+                    .inner_margin(egui::Margin::symmetric(16, 12)),
+            )
+            .show(ui, |ui| {
+                preview::show(
+                    ui,
+                    &self.cfg,
+                    &self.preview,
+                    &self.fonts,
+                    &mut self.page,
+                    &mut self.zoom,
+                    self.show_missing,
+                );
+            });
 
         // 关窗确认：脏数据时暂缓关闭
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty() {
@@ -701,21 +750,50 @@ fn rgb(c: (u8, u8, u8)) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
 }
 
-/// 统一视觉基调：暖白面板、墨色文字、朱红强调、紧凑间距。
+fn secondary_button(label: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(label).size(13.0).color(rgb(style::INK)))
+        .fill(rgb(style::CARD_BG))
+        .stroke(Stroke::new(1.0, rgb(style::BORDER)))
+        .corner_radius(9)
+}
+
+/// 统一视觉基调：暖白纸感、圆角卡片、墨色主文字、朱红强调。
 fn style_up(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::light();
-    visuals.panel_fill = rgb((255, 253, 247));
-    visuals.window_fill = rgb((255, 253, 247));
-    visuals.extreme_bg_color = rgb((242, 240, 234));
+    visuals.panel_fill = rgb(style::TOOLBAR_BG);
+    visuals.window_fill = rgb(style::CARD_BG);
+    visuals.extreme_bg_color = rgb(style::SIDEBAR_BG);
+    visuals.text_edit_bg_color = Some(rgb(style::CARD_BG));
+    visuals.faint_bg_color = rgb(style::SIDEBAR_BG);
     visuals.override_text_color = Some(rgb(style::INK));
-    visuals.selection.bg_fill = rgb(style::ACCENT).gamma_multiply(0.35);
-    visuals.widgets.hovered.bg_fill = rgb((233, 231, 225));
-    visuals.widgets.active.bg_fill = rgb((226, 223, 216));
+    visuals.selection.bg_fill = rgb(style::ACCENT).gamma_multiply(0.22);
+    visuals.selection.stroke = Stroke::new(1.0, rgb(style::ACCENT));
+    visuals.window_corner_radius = egui::CornerRadius::same(12);
+    visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    visuals.window_stroke = Stroke::new(1.0, rgb(style::BORDER));
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, rgb(style::BORDER));
+    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.inactive.bg_fill = rgb(style::CARD_BG);
+    visuals.widgets.inactive.weak_bg_fill = rgb(style::CARD_BG);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, rgb(style::BORDER));
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, rgb(style::INK));
+    visuals.widgets.hovered.bg_fill = rgb(style::HOVER_BG);
+    visuals.widgets.hovered.weak_bg_fill = rgb(style::HOVER_BG);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, rgb(style::BORDER));
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, rgb(style::INK));
+    visuals.widgets.active.bg_fill = rgb(style::ACTIVE_BG);
+    visuals.widgets.active.weak_bg_fill = rgb(style::ACTIVE_BG);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, rgb(style::BORDER));
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, rgb(style::INK));
+    visuals.slider_trailing_fill = true;
     ctx.set_visuals(visuals);
 
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(10.0, 5.0);
+        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        s.spacing.button_padding = egui::vec2(12.0, 6.0);
     });
 }
 
