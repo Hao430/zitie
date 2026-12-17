@@ -83,22 +83,18 @@ fn nav_bar(ui: &mut Ui, tab: &mut Tab) {
 
 fn content_panel(ui: &mut Ui, cfg: &mut Config, available_h: f32) {
     let card_h = (available_h - 30.0).max(220.0);
+    let (char_count, skipped_punct) = crate::layout::char_counts(&cfg.content);
     card_frame().show(ui, |ui| {
         ui.set_min_size(egui::vec2(ui.available_width(), card_h));
         ui.horizontal(|ui| {
             ui.label(RichText::new("练习内容").size(15.5).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let count = cfg
-                    .content
-                    .text
-                    .chars()
-                    .filter(|ch| !ch.is_whitespace())
-                    .count();
-                ui.label(
-                    RichText::new(format!("{count} 字"))
-                        .size(12.0)
-                        .color(rgb(style::INK_MUTED)),
-                );
+                let label = if skipped_punct > 0 {
+                    format!("{char_count} 字 · 跳过 {skipped_punct} 标点")
+                } else {
+                    format!("{char_count} 字")
+                };
+                ui.label(RichText::new(label).size(12.0).color(rgb(style::INK_MUTED)));
             });
         });
         ui.add_space(2.0);
@@ -129,7 +125,14 @@ fn content_panel(ui: &mut Ui, cfg: &mut Config, available_h: f32) {
                 );
             });
         ui.add_space(6.0);
-        hint(ui, "方格 / 田字格 / 米字格会忽略换行；线本按行排版。");
+        if skipped_punct > 0 {
+            hint(
+                ui,
+                "标点已按设置跳过，可在「高级」中关闭；方格 / 田字格 / 米字格会忽略换行。",
+            );
+        } else {
+            hint(ui, "方格 / 田字格 / 米字格会忽略换行；线本按行排版。");
+        }
     });
 }
 
@@ -628,6 +631,7 @@ mod tests {
         cfg.content.mode = Mode::Trace;
         cfg.page.paper = Paper::Letter;
         cfg.content.on_missing = OnMissing::Ignore;
+        cfg.content.text = "，床前".to_string();
         for tab in Tab::ALL {
             let mut current = tab;
             run_ui(&ctx, |ui| {

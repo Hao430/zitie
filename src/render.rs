@@ -259,6 +259,17 @@ fn enforce_missing(missing: &[char], on_missing: OnMissing) -> Result<()> {
     )
 }
 
+fn no_practice_chars(cfg: &Config) -> anyhow::Error {
+    let (_, skipped_punct) = layout::char_counts(&cfg.content);
+    if skipped_punct > 0 {
+        anyhow::anyhow!(
+            "展开后没有可练习的字：文本只含空白与被跳过的标点，请补充文字或关闭「跳过空白与常见标点」"
+        )
+    } else {
+        anyhow::anyhow!("展开后没有可练习的字，请检查 content.text")
+    }
+}
+
 /// 把文本展开成"每页行数据"（尚未分页）：PDF、预览与几何诊断共用。
 pub fn build_rows(cfg: &Config, cols: usize) -> Result<Vec<Vec<Cell>>> {
     let rows = if cfg.grid.style == GridStyle::Xianben {
@@ -267,12 +278,12 @@ pub fn build_rows(cfg: &Config, cols: usize) -> Result<Vec<Vec<Cell>>> {
     } else {
         let groups = layout::build_groups(&cfg.content);
         if groups.is_empty() {
-            bail!("展开后没有可练习的字，请检查 content.text");
+            return Err(no_practice_chars(cfg));
         }
         layout::pack_rows(&groups, cols)
     };
     if rows.iter().all(|r| r.is_empty()) {
-        bail!("展开后没有可练习的字，请检查 content.text");
+        return Err(no_practice_chars(cfg));
     }
     Ok(rows)
 }
@@ -606,6 +617,10 @@ mod tests {
         let mut cfg = Config::default();
         let err = build_rows(&cfg, 10).unwrap_err().to_string();
         assert!(err.contains("没有可练习的字"), "{err}");
+
+        cfg.content.text = "，。".to_string();
+        let err = build_rows(&cfg, 10).unwrap_err().to_string();
+        assert!(err.contains("跳过标点"), "{err}");
 
         cfg.grid.style = GridStyle::Xianben;
         let err = build_rows(&cfg, 10).unwrap_err().to_string();

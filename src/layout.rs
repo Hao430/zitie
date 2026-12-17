@@ -16,53 +16,83 @@ pub struct Group {
 
 /// 常见中文/英文标点，默认跳过（字帖通常不练标点）。
 fn is_punctuation(ch: char) -> bool {
+    if ch.is_ascii_punctuation() {
+        return true;
+    }
+    // 全角 ASCII 标点（，、（）等）映射回 ASCII 判定。
+    let code = ch as u32;
+    if (0xFF01..=0xFF5E).contains(&code) {
+        return char::from_u32(code - 0xFEE0).is_some_and(|c| c.is_ascii_punctuation());
+    }
     matches!(
         ch,
-        '，' | '。'
-            | '、'
-            | '；'
-            | '：'
-            | '？'
-            | '！'
-            | '“'
-            | '”'
-            | '‘'
-            | '’'
-            | '（'
-            | '）'
-            | '《'
-            | '》'
+        '。' | '、'
+            | '〃'
             | '〈'
             | '〉'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
             | '【'
             | '】'
+            | '〔'
+            | '〕'
+            | '〖'
+            | '〗'
+            | '〘'
+            | '〙'
+            | '〚'
+            | '〛'
+            | '〜'
+            | '〝'
+            | '〞'
+            | '〟'
+            | '〰'
+            | '‘'
+            | '’'
+            | '“'
+            | '”'
             | '…'
+            | '‥'
             | '—'
+            | '–'
+            | '―'
             | '·'
-            | '～'
-            | ','
-            | '.'
-            | ';'
-            | ':'
-            | '?'
-            | '!'
-            | '"'
-            | '\''
-            | '('
-            | ')'
-            | '['
-            | ']'
-            | '{'
-            | '}'
-            | '<'
-            | '>'
-            | '/'
-            | '\\'
-            | '|'
-            | '-'
-            | '_'
-            | '~'
+            | '•'
+            | '※'
+            | '｡'
+            | '｢'
+            | '｣'
+            | '､'
+            | '･'
+            | '｟'
+            | '｠'
     )
+}
+
+/// 不占格子的字符：空白与常见零宽格式字符（如 ZWSP、BOM）。
+fn is_invisible(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{200B}' | '\u{FEFF}')
+}
+
+/// 统计有效字数与被跳过的标点数（与排版过滤规则一致）。
+pub fn char_counts(content: &Content) -> (usize, usize) {
+    let mut chars = 0;
+    let mut punctuation = 0;
+    for ch in content.text.chars() {
+        if is_invisible(ch) {
+            continue;
+        }
+        if content.skip_punctuation && is_punctuation(ch) {
+            punctuation += 1;
+        } else {
+            chars += 1;
+        }
+    }
+    (chars, punctuation)
 }
 
 /// 判断某个字在组内第 k 格是否为描红。
@@ -79,7 +109,7 @@ pub fn build_groups(content: &Content) -> Vec<Group> {
     let repeat = content.repeat.max(1);
     let mut groups = Vec::new();
     for ch in content.text.chars() {
-        if ch.is_whitespace() {
+        if is_invisible(ch) {
             continue;
         }
         if content.skip_punctuation && is_punctuation(ch) {
@@ -157,7 +187,7 @@ pub fn build_line_rows(content: &Content, cols: usize) -> Vec<Vec<Cell>> {
     for line in content.text.split('\n') {
         let chars: Vec<char> = line
             .chars()
-            .filter(|c| !c.is_whitespace())
+            .filter(|c| !is_invisible(*c))
             .filter(|c| !(content.skip_punctuation && is_punctuation(*c)))
             .collect();
         if chars.is_empty() {
@@ -344,6 +374,28 @@ mod tests {
     fn all_punctuation_or_whitespace_yields_no_groups() {
         let c = content("，。！  \n\t", 2, 1);
         assert!(build_groups(&c).is_empty());
+    }
+
+    #[test]
+    fn punctuation_covers_cjk_and_fullwidth_forms() {
+        // 全角字母 Ａ 不是标点，用来确认全角判定只认标点。
+        let punct = "「」『』〔〕【】《》〈〉、。〃〜•※｡｢｣､．，－／";
+        let c = content(punct, 1, 0);
+        assert!(build_groups(&c).is_empty());
+        let rows = build_line_rows(&c, 10);
+        assert!(rows.iter().all(|r| r.is_empty()));
+        assert_eq!(build_groups(&content("Ａ", 1, 0)).len(), 1);
+    }
+
+    #[test]
+    fn char_counts_match_filtering_and_ignore_zero_width_chars() {
+        let mut c = content("床\u{200B}，前\u{FEFF}", 1, 0);
+        assert_eq!(char_counts(&c), (2, 1));
+
+        c.skip_punctuation = false;
+        assert_eq!(char_counts(&c), (3, 0));
+        assert_eq!(build_groups(&c).len(), 3);
+        assert_eq!(row_chars(&build_line_rows(&c, 10)[0]), "床，前");
     }
 
     #[test]
