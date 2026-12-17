@@ -22,7 +22,7 @@ cargo build --release --no-default-features   # 只编命令行，不依赖任�
 
 ### Windows 构建与使用
 
-在 Windows 上（PowerShell / cmd）或 GitHub Actions（见 `.github/workflows/windows.yml`）：
+在 Windows 上（PowerShell / cmd）或 GitHub Actions（见 `.github/workflows/ci.yml`）：
 
 ```powershell
 cargo build --release
