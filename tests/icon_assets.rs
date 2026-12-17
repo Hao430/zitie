@@ -26,7 +26,10 @@ fn generated_png_icons_have_expected_sizes() {
 fn window_icon_raw_rgba_matches_128() {
     let raw = std::fs::read("assets/icons/zitie-128.rgba").unwrap();
     assert_eq!(raw.len(), 128 * 128 * 4);
-    assert!(raw.as_chunks::<4>().0.iter().any(|px| px[3] > 0), "图标不应全透明");
+    assert!(
+        raw.as_chunks::<4>().0.iter().any(|px| px[3] > 0),
+        "图标不应全透明"
+    );
     assert!(
         raw.as_chunks::<4>().0.iter().any(|px| px[3] == 255),
         "图标应有不透明像素"
