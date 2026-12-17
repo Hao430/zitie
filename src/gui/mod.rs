@@ -877,7 +877,7 @@ mod tests {
         assert_eq!(icon.width, ICON_SIZE);
         assert_eq!(icon.height, ICON_SIZE);
         assert_eq!(icon.rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
-        assert!(icon.rgba.chunks_exact(4).any(|px| px[3] > 0));
+        assert!(icon.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
     }
 
     #[test]
