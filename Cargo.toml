@@ -16,6 +16,7 @@ ttf-parser = "0.25"
 # GUI（可选）：默认启用，`--no-default-features` 时只编译 CLI
 eframe = { version = "0.38", optional = true, default-features = false, features = [
     "glow",
+    "clipboard",
     "default_fonts",
     "x11",
     "wayland",
