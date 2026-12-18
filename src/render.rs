@@ -620,11 +620,13 @@ mod tests {
 
         cfg.content.text = "，。".to_string();
         let err = build_rows(&cfg, 10).unwrap_err().to_string();
-        assert!(err.contains("跳过标点"), "{err}");
+        assert!(err.contains("没有可练习的字"), "{err}");
+        assert!(err.contains("标点"), "{err}");
 
         cfg.grid.style = GridStyle::Xianben;
         let err = build_rows(&cfg, 10).unwrap_err().to_string();
         assert!(err.contains("没有可练习的字"), "{err}");
+        assert!(err.contains("标点"), "{err}");
 
         cfg.content.text = "床前明月".to_string();
         let rows = build_rows(&cfg, 10).unwrap();
